@@ -1,0 +1,6 @@
+insert into auth.users values
+('11111111-1111-4111-8111-111111111111'),('22222222-2222-4222-8222-222222222222'),('33333333-3333-4333-8333-333333333333');
+insert into studio_members(user_id,display_name,role) values
+('11111111-1111-4111-8111-111111111111','Adam Papoushek','sales'),
+('22222222-2222-4222-8222-222222222222','Daniel Gonzalez','admin'),
+('33333333-3333-4333-8333-333333333333','Colby Lumsden','engineer');

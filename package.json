@@ -1,0 +1,45 @@
+{
+  "name": "apdg-studio",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1 --port 3100",
+    "demo": "node scripts/demo.mjs",
+    "build": "next build",
+    "start": "next start --port 3100",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test:db": "node --test tests/migration.test.mjs",
+    "samples": "node scripts/demo.mjs --samples",
+    "test": "node --test tests"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "Private APDG Consulting CRM and delivery workspace",
+  "private": true,
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.2",
+    "@supabase/ssr": "0.8.0",
+    "@supabase/supabase-js": "2.109.0",
+    "lucide-react": "1.88.0",
+    "next": "16.5.0",
+    "papaparse": "5.7.1",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "20.19.43",
+    "@types/papaparse": "5.5.2",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.5.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3"
+  },
+  "engines": {
+    "node": ">=20.19"
+  }
+}

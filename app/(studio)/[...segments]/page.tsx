@@ -1,0 +1,53 @@
+import { notFound } from "next/navigation";
+import { requireSession } from "../../../lib/access";
+import { canWrite } from "../../../lib/model";
+import { Overview } from "../../../components/overview";
+import { Companies, CompanyRecord, Deals, DealRecord, Leads } from "../../../components/sales";
+import { ClientRecord, Clients, ProjectRecord, Projects, Settings, Tasks } from "../../../components/delivery";
+import { Incidents, SiteHealth, SiteHealthRecord } from "../../../components/site-health";
+import { Flash, param, type Search } from "../../../components/ui";
+import { activeMonitorProvider, pilotConfigured } from "../../../lib/provider-server";
+
+export default async function StudioRoute({ params,searchParams }: { params:Promise<{segments:string[]}>; searchParams:Promise<Search> }) {
+  const { store,member,demo } = await requireSession();
+  const [{ segments },search,data] = await Promise.all([params,searchParams,store.snapshot()]);
+  if (segments.length > 2) notFound();
+  const [area,id] = segments;
+  const now = new Date().getTime();
+  const provider = activeMonitorProvider();
+  const configured = !demo && pilotConfigured(provider);
+  let content;
+  if (id) {
+    if (area === "companies") {
+      const company = data.companies.find(row => row.id === id);
+      if (company) content = <CompanyRecord data={data} member={member} company={company} />;
+    } else if (area === "deals") {
+      const deal = data.deals.find(row => row.id === id);
+      if (deal) content = <DealRecord data={data} member={member} deal={deal} />;
+    } else if (area === "clients") {
+      const client = data.clients.find(row => row.id === id);
+      if (client) content = <ClientRecord data={data} member={member} client={client} />;
+    } else if (area === "projects") {
+      const project = data.projects.find(row => row.id === id);
+      if (project) content = <ProjectRecord data={data} member={member} project={project} />;
+    } else if (area === "sites") {
+      const site = data.sites.find(row => row.id === id);
+      if (site) content = <SiteHealthRecord data={data} member={member} site={site} health={await store.health()} now={now} configured={configured} provider={provider} />;
+    }
+  } else {
+    switch (area) {
+      case "overview": content = <Overview data={data} firstName={member.display_name.split(" ")[0]} writable={canWrite(member)} health={await store.health()} />; break;
+      case "companies": content = <Companies data={data} member={member} search={search} />; break;
+      case "leads": content = <Leads data={data} member={member} search={search} />; break;
+      case "deals": content = <Deals data={data} search={search} />; break;
+      case "tasks": content = <Tasks data={data} member={member} search={search} />; break;
+      case "clients": content = <Clients data={data} />; break;
+      case "projects": content = <Projects data={data} member={member} />; break;
+      case "sites": content = <SiteHealth data={data} member={member} health={await store.health()} now={now} configured={configured} provider={provider} />; break;
+      case "incidents": content = <Incidents data={data} member={member} health={await store.health()} siteId={param(search,"site")} />; break;
+      case "settings": content = <Settings data={data} member={member} demo={demo} />; break;
+    }
+  }
+  if (!content) notFound();
+  return <><Flash search={search} />{content}</>;
+}

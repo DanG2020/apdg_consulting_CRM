@@ -1,0 +1,14 @@
+project_id = "apdg-studio"
+
+[api]
+enabled = true
+schemas = ["public"]
+extra_search_path = ["public", "extensions"]
+
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:3100"
+enable_signup = false
+
+[db.seed]
+enabled = false

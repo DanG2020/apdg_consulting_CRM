@@ -1,0 +1,116 @@
+export const stages = {
+  discovered: "Discovered", researched: "Researched", contacted: "Contacted", discovery: "Discovery",
+  qualified: "Qualified", proposal: "Proposal sent", won: "Won", lost: "Lost",
+};
+export const projectStages = {
+  discovery: "Discovery", scoped: "Scoped", approved: "Approved", development: "In development",
+  testing: "Testing", launched: "Launched", support: "Ongoing support",
+};
+export const roles = { admin: "Administrator", sales: "Sales & delivery", engineer: "Engineering", viewer: "Read only" };
+export type Stage = keyof typeof stages;
+export type ProjectStage = keyof typeof projectStages;
+export type Member = { user_id: string; display_name: string; role: keyof typeof roles; active: boolean };
+type Row = { id: string; created_at: string };
+type Owned = { owner_id: string | null };
+export type Company = Row & Owned & {
+  name: string; industry: string; category: string; city: string; region: string; province: string;
+  website: string; company_size: string; source: string; source_urls: string[];
+  researched_on: string | null; verified_at: string | null; verification: "unverified" | "partial" | "verified";
+  notes: string; ai_findings: string; tags: string[]; ecommerce: string; latitude: number | null; longitude: number | null; coordinate_source: string;
+};
+export type Contact = Row & {
+  company_id: string; name: string; role: string; email: string; phone: string; preferred_channel: string; source: string; eligibility_notes: string;
+};
+export type Lead = Row & {
+  company_id: string; problem: string; evidence: string; possible_service: string; discovery_questions: string;
+  confidence: string; priority: string; contactability: string;
+};
+export type Deal = Row & Owned & {
+  company_id: string; lead_id: string | null; client_id: string | null; primary_contact_id: string | null;
+  title: string; stage: Stage; value_cents: number; next_action: string; follow_up_on: string | null; lost_reason: string;
+};
+export type Task = Row & Owned & {
+  company_id: string; deal_id: string | null; project_id: string | null;
+  title: string; description: string; due_on: string; completed: boolean;
+};
+export type Activity = Row & {
+  company_id: string; contact_id: string | null; deal_id: string | null; project_id: string | null;
+  kind: "call" | "meeting" | "email" | "note"; body: string; occurred_at: string; created_by: string;
+};
+export type Client = Row & Owned & {
+  company_id: string; primary_contact_id: string | null; contract_url: string; support_plan_id: string | null;
+  support_start: string | null; renewal_on: string | null; support_terms: string;
+};
+export type Project = Row & Owned & {
+  client_id: string; name: string; description: string; scope: string; stage: ProjectStage;
+  due_on: string | null; document_url: string; communication_notes: string;
+};
+export type Milestone = Row & { project_id: string; title: string; due_on: string | null; completed: boolean };
+export type Site = Row & {
+  client_id: string; project_id: string | null; name: string; url: string; hosting: string; tech_stack: string;
+  domain_owner: string; health_url: string; monitoring_provider: string; monitoring_state: "planned" | "external";
+  provider_monitor_id: string; expected_text: string; tls_check: boolean; monitor_error: string;
+};
+export type Plan = { id: string; name: string; starting_cents: number; proposed_terms: Record<string, unknown> };
+export type Audit = Row & { actor_id: string | null; entity: string; entity_id: string; operation: string; old_stage: Stage | null; new_stage: Stage | null; lost_reason: string | null };
+export type Snapshot = {
+  members: Member[]; companies: Company[]; contacts: Contact[]; leads: Lead[]; deals: Deal[]; tasks: Task[];
+  activities: Activity[]; clients: Client[]; projects: Project[]; milestones: Milestone[]; sites: Site[];
+  plans: Plan[]; profiles: Profile[]; audit: Audit[];
+};
+export type Criteria = {
+  q?: string; industry?: string; category?: string; location?: string; size?: string; website?: string;
+  ecommerce?: string; need?: string; source?: string; stage?: string; owner?: string;
+  lat?: string; lon?: string; radius?: string;
+};
+export type Profile = Row & { owner_id: string; name: string; criteria: Criteria };
+export const criteriaKeys = ["q","industry","category","location","size","website","ecommerce","need","source","stage","owner","lat","lon","radius"] as const;
+
+export function scoreLead(lead: Lead, company: Company) {
+  const scoreFactors: { label: string; value: number }[] = [
+    { label: "Problem hypothesis recorded", value: lead.problem ? 15 : 0 },
+    { label: "Evidence documented", value: lead.evidence ? 30 : 0 },
+    { label: "Company sources verified", value: company.verification === "verified" ? 20 : 0 },
+    { label: "Potential APDG service identified", value: lead.possible_service ? 15 : 0 },
+    { label: "Discovery questions ready", value: lead.discovery_questions ? 10 : 0 },
+    { label: "Contactability reviewed", value: lead.contactability === "reviewed" ? 10 : 0 },
+  ];
+  return { total: scoreFactors.reduce((total, factor) => total + factor.value, 0), factors: scoreFactors };
+}
+
+export function filterLeads(data: Snapshot, filter: Criteria) {
+  const matches = (actual: string, expected?: string) => !expected || actual.toLowerCase().includes(expected.trim().toLowerCase());
+  return data.leads.flatMap(lead => {
+    const company = data.companies.find(item => item.id === lead.company_id);
+    const deal = data.deals.find(item => item.lead_id === lead.id);
+    if (!company || !deal) return [];
+    const location = [company.city, company.region, company.province].join(" ");
+    if (!matches(company.name + " " + company.tags.join(" "), filter.q) || !matches(company.industry, filter.industry)
+      || !matches(company.category, filter.category) || !matches(location, filter.location)
+      || (filter.size && (company.verification !== "verified" || !matches(company.company_size, filter.size)))
+      || (filter.website === "present" && !company.website) || (filter.website === "missing" && !!company.website)
+      || (filter.ecommerce && company.ecommerce !== filter.ecommerce) || !matches(lead.problem, filter.need)
+      || !matches(company.source, filter.source) || (filter.stage && deal.stage !== filter.stage)
+      || (filter.owner && deal.owner_id !== filter.owner)) return [];
+    if (filter.lat && filter.lon && filter.radius) {
+      const lat = Number(filter.lat), lon = Number(filter.lon), radius = Number(filter.radius);
+      if (Number.isFinite(lat) && Number.isFinite(lon) && Number.isFinite(radius) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && radius > 0) {
+        if (company.latitude === null || company.longitude === null) return [];
+        const rad = Math.PI / 180;
+        const distance = 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(Math.sin((company.latitude - lat) * rad / 2) ** 2
+          + Math.cos(lat * rad) * Math.cos(company.latitude * rad) * Math.sin((company.longitude - lon) * rad / 2) ** 2)));
+        if (distance > radius) return [];
+      }
+    }
+    return [{ company, lead, deal, score: scoreLead(lead, company).total }];
+  });
+}
+
+const cad = new Intl.NumberFormat("en-CA", { style: "currency", currency: "CAD", maximumFractionDigits: 2 });
+export const money = (cents: number) => cad.format(cents / 100);
+export const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const shortDate = new Intl.DateTimeFormat("en-CA", { month: "short", day: "numeric", timeZone: "America/Toronto" });
+export const dateLabel = (date?: string | null) => date ? shortDate.format(new Date(date.length === 10 ? date + "T12:00:00-05:00" : date)) : "Unscheduled";
+export const ownerName = (members: Member[], id?: string | null) => members.find(member => member.user_id === id)?.display_name ?? "Unassigned";
+export const canSell = (member: Member) => member.role === "admin" || member.role === "sales";
+export const canWrite = (member: Member) => member.role !== "viewer";
