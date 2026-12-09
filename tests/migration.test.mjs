@@ -145,6 +145,44 @@ test("UptimeRobot safely replaces a linked provider, rotates the sync batch and 
   assert.ok((await db.query("select 1 from monitoring_incidents where provider_incident_id='8675'")).rows.length);
 });
 
+
+test("uploaded research stays separate from opportunities and protects existing companies",async () => {
+  await db.query("update studio_private.import_windows set window_started=now()-interval '2 minutes' where user_id=$1",[sales]);
+  const fileRow = {name:"Workbook QA",city:"Toronto",website:"",file_name:"sample.xlsx",sheet_name:"Prospects",source_row:2,
+    researched_on:"2026-12-09",verification:"unverified",source:"Test sheet",research_findings:"A reported observation",
+    original_fit:"Prime",ability_to_pay:3,website_pain_score:0,google_reviews:0,reported_stage:"Discovered"};
+  const query = (tx,rows) => tx.query("select studio_import_prospects($1::jsonb) as batch",[JSON.stringify(rows)]);
+  const apply = rows => as("authenticated",sales,async tx=>(await query(tx,rows)).rows[0].batch);
+  await assert.rejects(as("anon","",tx=>query(tx,[{data:fileRow}])),code("42501"));
+  await assert.rejects(as("authenticated",engineer,tx=>query(tx,[{data:fileRow}])),code("42501"));
+  await assert.rejects(apply([{data:{name:"Legacy payload without source file"}}]),code("22023"));
+  const entries = Array.from({length:111},(_,index)=>({data:{...fileRow,name:`Workbook QA ${index}`,source_row:index+2}}));
+  const batch = await apply(entries);
+  assert.equal(batch.imported,111);
+  assert.deepEqual(batch.errors,[]);
+  const saved = (await db.query("select * from companies where name='Workbook QA 0'")).rows[0];
+  assert.equal(saved.website,"");
+  assert.equal(saved.verification,"unverified");
+  assert.equal(saved.verified_at,null);
+  assert.equal(saved.prospect_research.original_fit,"Prime");
+  assert.equal(saved.prospect_research.reported_date,"2026-12-09");
+  assert.equal(saved.prospect_research.google_reviews,0);
+  assert.equal(saved.prospect_research.website_pain_score,0);
+  assert.equal(saved.prospect_research.ability_to_pay,3);
+  assert.equal((await db.query("select id from deals where company_id=$1",[saved.id])).rows.length,0);
+  await assert.rejects(apply([{data:{...fileRow,name:saved.name,research_findings:"Overwrite attempt"},merge:saved.id}]),code("22023"));
+  const retry = await apply([{data:{...fileRow,name:saved.name}},{data:{...fileRow,name:"Invalid spreadsheet row",google_rating:55}}]);
+  assert.equal(retry.imported,0);
+  assert.equal(retry.merged,0);
+  assert.deepEqual(retry.errors.map(item=>item.row),[1,2]);
+  assert.equal((await db.query("select prospect_research->>'findings' as findings from companies where id=$1",[saved.id])).rows[0].findings,fileRow.research_findings);
+  await assert.rejects(as("authenticated",sales,tx=>tx.query("update companies set prospect_research='{}' where id=$1",[saved.id])),code("42501"));
+  await as("authenticated",sales,tx=>tx.query("update companies set prospect_priority='high' where id=$1",[saved.id]));
+  const deal = await as("authenticated",sales,tx=>tx.query("select studio_create_lead($1,'Workbook QA opportunity',$2,'Call the business',null,0) as id",[saved.id,sales]));
+  assert.ok(deal.rows[0].id);
+  await db.query("update studio_private.import_windows set window_started=now()-interval '2 minutes' where user_id=$1",[sales]);
+});
+
 test("removing membership immediately blocks a signed-in caller",async () => {
   await db.query("update studio_members set active=false where user_id=$1",[viewer]);
   const result = await as("authenticated",viewer,tx => tx.query("select * from companies"));

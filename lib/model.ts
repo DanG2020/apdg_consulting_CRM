@@ -12,10 +12,17 @@ export type ProjectStage = keyof typeof projectStages;
 export type Member = { user_id: string; display_name: string; role: keyof typeof roles; active: boolean };
 type Row = { id: string; created_at: string };
 type Owned = { owner_id: string | null };
+export type ProspectResearch = {
+  file_name?:string; sheet_name?:string; source_row?:number; source?:string; source_url?:string;
+  reported_date?:string; findings?:string; website_pain_score?:number; ability_to_pay?:number;
+  google_rating?:number; google_reviews?:number; public_phone?:string; street_address?:string;
+  original_fit?:string; fit_notes?:string; reported_stage?:string;
+};
 export type Company = Row & Owned & {
   name: string; industry: string; category: string; city: string; region: string; province: string;
   website: string; company_size: string; source: string; source_urls: string[];
   researched_on: string | null; verified_at: string | null; verification: "unverified" | "partial" | "verified";
+  prospect_research?:ProspectResearch; prospect_priority?:""|"high"|"normal"|"low";
   notes: string; ai_findings: string; tags: string[]; ecommerce: string; latitude: number | null; longitude: number | null; coordinate_source: string;
 };
 export type Contact = Row & {
@@ -61,10 +68,10 @@ export type Snapshot = {
 export type Criteria = {
   q?: string; industry?: string; category?: string; location?: string; size?: string; website?: string;
   ecommerce?: string; need?: string; source?: string; stage?: string; owner?: string;
-  lat?: string; lon?: string; radius?: string;
+  lat?: string; lon?: string; radius?: string; review?:string; fit?:string; due?:string;
 };
 export type Profile = Row & { owner_id: string; name: string; criteria: Criteria };
-export const criteriaKeys = ["q","industry","category","location","size","website","ecommerce","need","source","stage","owner","lat","lon","radius"] as const;
+export const criteriaKeys = ["q","industry","category","location","size","website","ecommerce","need","source","stage","owner","lat","lon","radius","review","fit","due"] as const;
 
 export function scoreLead(lead: Lead, company: Company) {
   const scoreFactors: { label: string; value: number }[] = [
@@ -78,20 +85,38 @@ export function scoreLead(lead: Lead, company: Company) {
   return { total: scoreFactors.reduce((total, factor) => total + factor.value, 0), factors: scoreFactors };
 }
 
+export const isPrimeResearch = (company:Company) => company.prospect_research?.original_fit?.trim().toLowerCase()==="prime";
 export function filterLeads(data: Snapshot, filter: Criteria) {
   const matches = (actual: string, expected?: string) => !expected || actual.toLowerCase().includes(expected.trim().toLowerCase());
-  return data.leads.flatMap(lead => {
-    const company = data.companies.find(item => item.id === lead.company_id);
-    const deal = data.deals.find(item => item.lead_id === lead.id);
-    if (!company || !deal) return [];
+  const currentDay = today();
+  const leads = new Map(data.leads.map(lead=>[lead.company_id,lead]));
+  const deals = new Map(data.deals.filter(deal=>deal.lead_id).map(deal=>[deal.lead_id,deal]));
+  const nextTasks = new Map<string,Task>();
+  for (const task of data.tasks) {
+    const current = nextTasks.get(task.company_id);
+    if (!task.completed && (!current || current.due_on>task.due_on)) nextTasks.set(task.company_id,task);
+  }
+  return data.companies.flatMap(company => {
+    const lead = leads.get(company.id);
+    const deal = lead ? deals.get(lead.id) : undefined;
+    if (!company.prospect_research?.file_name && !deal) return [];
+    const task = nextTasks.get(company.id);
+    const dealDate = deal && !["won","lost"].includes(deal.stage) ? deal.follow_up_on : null;
+    const taskFirst = task && (!dealDate || task.due_on<=dealDate);
+    const followUp = taskFirst ? task.due_on : dealDate;
+    const nextAction = taskFirst ? task.title : deal?.next_action || (company.verification==="verified" ? "Choose next step" : "Review source findings");
+    const followUpDue = Boolean(followUp && followUp<=currentDay);
     const location = [company.city, company.region, company.province].join(" ");
     if (!matches(company.name + " " + company.tags.join(" "), filter.q) || !matches(company.industry, filter.industry)
       || !matches(company.category, filter.category) || !matches(location, filter.location)
       || (filter.size && (company.verification !== "verified" || !matches(company.company_size, filter.size)))
       || (filter.website === "present" && !company.website) || (filter.website === "missing" && !!company.website)
-      || (filter.ecommerce && company.ecommerce !== filter.ecommerce) || !matches(lead.problem, filter.need)
-      || !matches(company.source, filter.source) || (filter.stage && deal.stage !== filter.stage)
-      || (filter.owner && deal.owner_id !== filter.owner)) return [];
+      || (filter.ecommerce && company.ecommerce !== filter.ecommerce)
+      || !matches(lead?.problem || company.prospect_research?.findings || "", filter.need)
+      || !matches(company.source, filter.source) || (filter.stage && deal?.stage !== filter.stage)
+      || (filter.owner && (deal?.owner_id ?? company.owner_id) !== filter.owner)
+      || (filter.review==="1" && company.verification==="verified")
+      || (filter.fit==="prime" && !isPrimeResearch(company)) || (filter.due==="1" && !followUpDue)) return [];
     if (filter.lat && filter.lon && filter.radius) {
       const lat = Number(filter.lat), lon = Number(filter.lon), radius = Number(filter.radius);
       if (Number.isFinite(lat) && Number.isFinite(lon) && Number.isFinite(radius) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && radius > 0) {
@@ -102,7 +127,7 @@ export function filterLeads(data: Snapshot, filter: Criteria) {
         if (distance > radius) return [];
       }
     }
-    return [{ company, lead, deal, score: scoreLead(lead, company).total }];
+    return [{company,lead,deal,nextAction,followUp,followUpDue}];
   });
 }
 

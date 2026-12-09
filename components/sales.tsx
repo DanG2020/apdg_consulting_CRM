@@ -1,6 +1,6 @@
 import Link from "next/link";
-import { Download, Plus, Search as SearchIcon } from "lucide-react";
-import { canSell, canWrite, criteriaKeys, dateLabel, filterLeads, money, ownerName, scoreLead, stages, today, type Company, type Criteria, type Deal, type Member, type Snapshot } from "../lib/model";
+import { CalendarDays, Download, ListChecks, Plus, Search as SearchIcon, ShieldCheck, Target } from "lucide-react";
+import { canSell, canWrite, criteriaKeys, dateLabel, filterLeads, isPrimeResearch, money, ownerName, scoreLead, stages, today, type Company, type Criteria, type Deal, type Member, type Snapshot } from "../lib/model";
 import { CsvUpload } from "./csv-upload";
 import { ActivityForm, CompanyForm, ContactForm, DealForm, LeadForm, QualificationForm, TaskForm } from "./forms";
 import { Badge, Disclosure, Empty, External, Field, Form, options, owners, PageTitle, Panel, param, StageBadge, TextLink, type Search } from "./ui";
@@ -28,16 +28,47 @@ export function Companies({ data, member, search }: { data:Snapshot; member:Memb
   </>;
 }
 
+function ResearchDetails({company}:{company:Company}) {
+  const research = company.prospect_research;
+  if (!research?.file_name) return null;
+  return <Panel title="Imported prospect research" desc="Confirm the source findings before using them in outreach.">
+    <section className="research-detail">
+      <h3>Reported observations</h3>
+      <dl className="facts">
+        <dt>Source file</dt><dd>{[research.file_name,research.sheet_name,research.source_row ? `row ${research.source_row}` : ""].filter(Boolean).join(" · ")}</dd>
+        {research.reported_date && <><dt>Research date</dt><dd>{research.reported_date} · reported by source, review required</dd></>}
+        <dt>Original fit category</dt><dd>{research.original_fit || "Not recorded"}</dd>
+        {research.reported_stage && <><dt>Source stage</dt><dd>{research.reported_stage} · source label</dd></>}
+        <dt>Google rating</dt><dd>{research.google_rating ?? "Not recorded"}{research.google_rating != null ? " / 5 · unverified" : ""}</dd>
+        <dt>Google reviews</dt><dd>{research.google_reviews == null ? "Not recorded" : `${research.google_reviews} · unverified`}</dd>
+        <dt>Public business phone</dt><dd>{research.public_phone || "Not recorded"}</dd>
+        <dt>Business address</dt><dd>{research.street_address || "Not recorded"}</dd>
+      </dl>
+      {research.findings && <p className="note-block">{research.findings}</p>}
+      {research.source_url && <External url={research.source_url}>Open source evidence</External>}
+    </section>
+    <section className="research-detail">
+      <h3>Inferred scores and fit</h3>
+      <dl className="facts">
+        <dt>Website pain score</dt><dd>{research.website_pain_score ?? "Not recorded"}</dd>
+        <dt>Ability to pay</dt><dd>{research.ability_to_pay == null ? "Not recorded" : `${research.ability_to_pay} / 5 · inference`}</dd>
+        <dt>Studio review priority</dt><dd>{company.prospect_priority || "Not assigned"}</dd>
+      </dl>
+      {research.fit_notes && <p className="note-block">{research.fit_notes}</p>}
+    </section>
+  </Panel>;
+}
+
 export function CompanyRecord({ data, company, member }: { data:Snapshot; company:Company; member:Member }) {
   const path = `/companies/${company.id}`;
   const contacts = data.contacts.filter(contact => contact.company_id === company.id);
   const deals = data.deals.filter(deal => deal.company_id === company.id);
-  return <><PageTitle title={company.name} copy={[company.industry,company.city,company.province].filter(Boolean).join(" · ")} back={["/companies","Companies"]}>
+  return <><PageTitle title={company.name} copy={[company.industry,company.city,company.province].filter(Boolean).join(" · ")} back={company.prospect_research?.file_name ? ["/leads","Prospects"] : ["/companies","Companies"]}>
     <Badge tone={company.verification === "verified" ? "green" : "neutral"}>{company.verification}</Badge></PageTitle>
     <div className="split">
       <Panel title="Company profile"><dl className="facts"><dt>Website</dt><dd>{company.website ? <External url={company.website}>{company.website}</External> : "Not recorded"}</dd>
         <dt>Owner</dt><dd>{ownerName(data.members,company.owner_id)}</dd><dt>Lead source</dt><dd>{company.source || "Not recorded"}</dd>
-        <dt>Research date</dt><dd>{dateLabel(company.researched_on)}</dd><dt>Verification date</dt><dd>{dateLabel(company.verified_at)}</dd>
+        <dt>Research date</dt><dd>{company.researched_on || "Not recorded"}</dd><dt>Verification date</dt><dd>{company.verified_at ? dateLabel(company.verified_at) : "Not verified"}</dd>
         <dt>Company size</dt><dd>{company.verification === "verified" ? company.company_size || "Not recorded" : "Unverified"}</dd></dl>
         {company.source_urls.length > 0 && <ul className="source-list">{company.source_urls.map((url,index) => <li key={index}><External url={url}>{url}</External></li>)}</ul>}
         {company.tags.length > 0 && <p className="muted">{company.tags.join(" · ")}</p>}
@@ -45,10 +76,11 @@ export function CompanyRecord({ data, company, member }: { data:Snapshot; compan
         {company.ai_findings && <div className="queue-footer"><div><strong>AI findings · unverified</strong><p className="note-block">{company.ai_findings}</p></div></div>}
         {canSell(member) && <Disclosure title="Edit company"><CompanyForm path={path} data={data} company={company} /></Disclosure>}
       </Panel>
+      <ResearchDetails company={company} />
       <Panel title="Opportunities">
         {deals.map(deal => <div className="line-item" key={deal.id}><Link href={`/deals/${deal.id}`}>{deal.title}</Link><StageBadge stage={deal.stage} /></div>)}
         {!deals.length && <Empty>No opportunities yet.</Empty>}
-        {canSell(member) && !data.leads.some(lead => lead.company_id === company.id) && <Disclosure title="Create lead" add><LeadForm path={path} data={data} company={company} /></Disclosure>}
+        {canSell(member) && !data.leads.some(lead => lead.company_id === company.id) && <Disclosure title="Add an opportunity" add><LeadForm path={path} data={data} company={company} /></Disclosure>}
       </Panel>
       <Panel title="Contacts" desc="Record source and eligibility before reaching out.">
         {contacts.map(contact => <div className="contact-record" key={contact.id}><strong>{contact.name}</strong><small>{[contact.role,contact.email,contact.phone].filter(Boolean).join(" · ")}</small>
@@ -58,6 +90,10 @@ export function CompanyRecord({ data, company, member }: { data:Snapshot; compan
         </div>)}
         {!contacts.length && <Empty>No contacts recorded.</Empty>}
         {canSell(member) && <Disclosure title="Add contact" add><ContactForm path={path} company={company} /></Disclosure>}
+      </Panel>
+      <Panel title="Follow-ups">
+        {data.tasks.filter(task=>task.company_id===company.id && !task.completed).map(task=><div className="line-item" key={task.id}><Link href="/tasks">{task.title}</Link><small>{dateLabel(task.due_on)}</small></div>)}
+        {canWrite(member) && <Disclosure title="Schedule a follow-up" add><TaskForm path={path} data={data} companyId={company.id} /></Disclosure>}
       </Panel>
       <Panel title="Activity history">
         {canWrite(member) && <Disclosure title="Record activity" add><ActivityForm path={path} data={data} companyId={company.id} /></Disclosure>}
@@ -81,31 +117,47 @@ function LeadFields({ data, filter }: { data:Snapshot; filter:Criteria }) {
 }
 export function Leads({ data, member, search }: { data:Snapshot; member:Member; search:Search }) {
   if (canSell(member) && param(search,"import") === "1") return <>
-    <PageTitle title="Import leads" copy="Review the companies and evidence before adding them to Studio." back={["/leads","Sales"]} />
+    <PageTitle title="Import Leads" copy="Review the companies and evidence before adding them to Studio." back={["/leads","Sales"]} />
     <Panel title="Import and review"><CsvUpload existing={data.companies.map(({id,name,city,website}) => ({id,name,city,website}))} /></Panel>
   </>;
   const profile = data.profiles.find(item => item.id === param(search,"profile"));
   const filter = profile?.criteria ?? Object.fromEntries(criteriaKeys.map(key => [key,param(search,key)]));
+  const all = filterLeads(data,{});
   const rows = filterLeads(data,filter);
-  return <><PageTitle title="Prospects" copy="Qualify research and choose the next conversation.">
-    {canSell(member) && <><Link href="/companies?new=1" className="button subtle">Add company</Link><Link href="/leads?import=1" className="button primary"><Download size={16} aria-hidden="true" />Import CSV</Link></>}</PageTitle>
-    <Panel title="Prospect search" desc={`${rows.length} matching leads. Use verified records and documented observations.`}>
+  const metrics = [
+    {label:"Total prospects",value:all.length,Icon:Target,href:"/leads"},
+    {label:"Needs verification",value:all.filter(({company})=>company.verification!=="verified").length,Icon:ShieldCheck,href:"/leads?review=1"},
+    {label:"Prime research candidates",value:all.filter(({company})=>isPrimeResearch(company)).length,Icon:ListChecks,href:"/leads?fit=prime"},
+    {label:"Follow-ups due",value:all.filter(row=>row.followUpDue).length,Icon:CalendarDays,href:"/leads?due=1"},
+  ];
+  return <><PageTitle title="Prospects" copy="Review companies, verify findings, and decide which ones to contact.">
+    {canSell(member) && <><Link href="/companies?new=1" className="button subtle">Add company</Link><Link href="/leads?import=1" className="button primary"><Download size={16} aria-hidden="true" />Import Leads</Link></>}</PageTitle>
+    <div className="metric-grid prospect-metrics">{metrics.map(({label,value,Icon,href})=><Link className="metric" href={href} key={label}>
+      <div><span>{label}</span><Icon size={18} aria-hidden="true" /></div><strong>{value}</strong>
+    </Link>)}</div>
+    <Panel title="Prospect search" desc={`${rows.length} of ${all.length} prospects`}>
       <form action="/leads" className="toolbar">
+        {(["review","fit","due"] as const).map(key=>filter[key] ? <input key={key} type="hidden" name={key} value={filter[key]}/> : null)}
         <Field name="q" label="Company or tag" value={filter.q} />
         <Field name="location" label="City or region" value={filter.location} />
         <button className="button subtle">Search</button><Link className="button subtle" href="/leads">Clear</Link>
         <details className="filter-detail"><summary>More filters</summary><div className="form-grid"><LeadFields data={data} filter={filter} /></div><button className="button primary small">Apply filters</button></details>
       </form>
+      {(filter.review || filter.fit || filter.due) && <p className="muted">Showing {filter.review ? "prospects needing verification" : filter.fit ? "Prime research candidates" : "prospects with follow-ups due"}.</p>}
       <Disclosure title="Saved prospect profiles">
         <div className="stack">{data.profiles.map(item => <div className="line-item" key={item.id}><Link href={`/leads?profile=${item.id}`}>{item.name}</Link>
           {canWrite(member) && <Form command="profile-remove" path="/leads" values={{id:item.id}} label="Remove profile" compact />}</div>)}
         {canWrite(member) && <Form command="profile" path="/leads" values={filter} label="Save current filters"><Field name="name" label="Profile name" required /></Form>}</div>
       </Disclosure>
-      {rows.length ? <div className="table-scroll prospect-results" role="region" aria-label="Prospect results" tabIndex={0}><table><thead><tr><th>Company</th><th>Next action</th><th>Stage</th><th>Priority</th><th>Evidence score</th></tr></thead>
-        <tbody>{rows.map(({lead,company,deal,score}) => <tr key={lead.id}><td><Link href={`/deals/${deal.id}`}>{company.name}</Link><small>{company.city || company.industry}</small></td>
-          <td>{deal.next_action}<small>{dateLabel(deal.follow_up_on)}</small></td><td><StageBadge stage={deal.stage} /></td>
-          <td><Badge tone={lead.priority === "high" ? "amber" : "neutral"}>{lead.priority}</Badge></td><td>{score}/100</td></tr>)}</tbody></table></div>
-          : <Empty>{data.leads.length ? "No leads match these filters." : "Start with a research CSV or add a company to create your first prospect."}</Empty>}
+      {rows.length ? <div className="table-scroll prospect-results" role="region" aria-label="Prospect results" tabIndex={0}><table><thead><tr><th>Company</th><th>Next action</th><th>Verification</th><th>Research priority</th><th>Opportunity</th></tr></thead>
+        <tbody>{rows.map(({lead,company,deal,nextAction,followUp}) => <tr key={company.id}>
+          <td><Link href={`/companies/${company.id}`}>{company.name}</Link><small>{company.city || company.industry}</small></td>
+          <td>{nextAction}{followUp && <small>{dateLabel(followUp)}</small>}</td>
+          <td><Badge tone={company.verification==="verified" ? "green" : "neutral"}>{company.verification==="verified" ? "Verified" : company.verification==="partial" ? "Partially verified" : "Needs verification"}</Badge></td>
+          <td>{company.prospect_priority || company.prospect_research?.original_fit || lead?.priority || "—"}</td>
+          <td>{deal ? <Link href={`/deals/${deal.id}`}><StageBadge stage={deal.stage} /></Link> : "—"}</td>
+        </tr>)}</tbody></table></div>
+          : <Empty>{all.length ? "No prospects match these filters." : "Import a research file or create an opportunity from a company record."}</Empty>}
     </Panel>
   </>;
 }

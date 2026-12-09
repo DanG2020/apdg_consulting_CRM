@@ -14,6 +14,7 @@ export function CompanyForm({ path, data, company }: { path: string; data: Snaps
     <Field name="company_size" label="Verified company size" value={company?.company_size} />
     <Field name="source" label="Lead source" value={company?.source} />
     <Field name="researched_on" label="Research date" type="date" value={company?.researched_on} />
+    {company?.prospect_research?.file_name && <Field name="prospect_priority" label="Review priority" value={company.prospect_priority} options={options({"":"No priority assigned",high:"High",normal:"Normal",low:"Low"})} hint="Your priority is separate from the original fit category." />}
     <Field name="verification" label="Verification" value={company?.verification ?? "unverified"} options={options({unverified:"Unverified",partial:"Partially verified",verified:"Verified"})} />
     <Field name="ecommerce" label="Ecommerce observed" value={company?.ecommerce ?? "unknown"} options={options({unknown:"Unknown",observed:"Observed",not_observed:"Not observed"})} />
     <Field name="tags" label="Tags" value={company?.tags.join(", ")} hint="Separate tags with commas." />
@@ -35,7 +36,7 @@ export function ContactForm({ path, company, contact }: { path: string; company:
   </Form>;
 }
 export function LeadForm({ path, data, company }: { path: string; data: Snapshot; company?: Company }) {
-  return <Form command="lead" path={path} label="Create lead" values={company ? {company_id:company.id} : undefined}>
+  return <Form command="lead" path={path} label="Create opportunity" values={company ? {company_id:company.id} : undefined}>
     {!company && <Field name="company_id" label="Company" required options={[["","Choose a company"],...data.companies.filter(row => !data.leads.some(lead => lead.company_id === row.id)).map(row => [row.id,row.name] as [string,string])]} />}
     <Field name="title" label="Opportunity name" required value={company ? company.name + " opportunity" : ""} />
     <Field name="value_cents" label="Estimated value (CAD)" type="number" step=".01" />

@@ -81,6 +81,7 @@ export async function mutate(form: FormData) {
           id: optionalId, name: required(), industry: text(), category: text(), city: text(), region: text(), province: text(40),
           website: url, company_size: text(100), source: text(), source_urls: text(6000), researched_on: optionalDate,
           verification: z.enum(["unverified","partial","verified"]), owner_id: optionalId, notes: text(6000), ai_findings: text(3000), tags: text(600),
+          prospect_priority: z.enum(["","high","normal","low"]).optional(),
           ecommerce: z.enum(["unknown","observed","not_observed"]), latitude: coordinates, longitude: coordinates, coordinate_source: url,
         }).parse(values);
         const source_urls = entry.source_urls.split(/\r?\n/).map(value => value.trim()).filter(Boolean).map(value => url.parse(value));
@@ -218,13 +219,10 @@ export async function commitImport(_previous: ImportResult, form: FormData): Pro
     return { message:`Include 1–${maxImportRows} data rows.`,errors:[],imported:0,merged:0 };
   }
   const result: ImportResult = { message:"Import complete.", errors:[], imported:0, merged:0 };
-  const choices = z.record(z.string(),z.uuid()).safeParse(parseJson(form.get("merges")));
   try {
     const batch = importPreview(rows, await store.companyIdentities()).map(row => {
-      const merge = choices.success ? choices.data[String(row.row)] : undefined;
-      if (row.data && merge && row.matches.length === 1 && row.matches[0].id === merge) return { data:row.data, merge };
-      if (!row.issue && row.data && !merge) return { data:row.data };
-      result.errors.push({ row:row.row, issue:row.issue || "The target changed. Preview this row again." });
+      if (!row.issue && row.data?.file_name) return { data:row.data };
+      result.errors.push({ row:row.row, issue:row.issue || "Select the source file again before importing this row." });
       return { skip:true };
     });
     if (batch.every(row => row.skip)) return { ...result,message:"No changes made." };
@@ -233,14 +231,13 @@ export async function commitImport(_previous: ImportResult, form: FormData): Pro
     result.imported = applied.imported;
     result.merged = applied.merged;
     result.errors.push(...applied.errors);
-  } catch {
-    return { message:"Studio could not complete this import. Review the company list before retrying.", errors:[], imported:0, merged:0 };
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    const message = code === "PGRST202" || code === "42883"
+      ? "Apply the prospect import database migrations before uploading. No companies were changed."
+      : "Studio could not complete this import. Review the company list before retrying.";
+    return {message,errors:[],imported:0,merged:0};
   }
   revalidatePath("/", "layout");
   return result;
-}
-
-function parseJson(value: unknown) {
-  if (typeof value !== "string" || value.length > 7500) return null;
-  try { return JSON.parse(value) as unknown; } catch { return null; }
 }

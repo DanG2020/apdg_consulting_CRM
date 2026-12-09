@@ -13,7 +13,7 @@ npm run demo
 
 Open [Studio](http://127.0.0.1:3100/login), choose a teammate, and select **Continue to Studio**. The loopback server starts from an empty PGlite workspace in `.studio/workspace` and seeds only teammate identities. Your work persists across restarts. Local sign-in is for evaluation. It is disabled in production builds and when managed credentials are configured.
 
-Use **Sales → Import CSV** and the [blank template](public/lead-import-template.csv). The old mixed local sample workspace remains intact in `.studio/postgres`. Open it separately with `npm run samples` at port 3102 if you need to review or recover earlier records. Do not copy that database into the managed workspace. Re-enter or import only records your team recognizes as genuine. Automated QA uses its own database in `.studio/qa`.
+Use **Sales → Import Leads** and the [blank template](public/lead-import-template.csv). Studio previews CSV files and the Prospects sheet in XLSX files. Review the reported research date and mappings before importing. Existing matches are skipped. On a hosted project, apply both prospect research migrations before using the importer. Uploaded companies appear in Prospects, where you can verify the research and choose when to create an opportunity. Keep real research files and the local database out of Git. The old mixed local sample workspace remains intact in `.studio/postgres`. Open it separately with `npm run samples` at port 3102 if you need to review or recover earlier records. Do not copy that database into the managed workspace. Re-enter or import only records your team recognizes as genuine. Automated QA uses its own database in `.studio/qa`.
 
 ## Private team setup
 
@@ -54,4 +54,4 @@ npm run build
 
 `npm test` runs migrations on embedded PostgreSQL with Supabase role and UID stubs, verifies the relational workflow and database authorization, and runs UptimeRobot and Better Stack API fixture tests. It is separate from hosted Supabase and live provider acceptance.
 
-Studio uses a single-team snapshot query and a 100-row CSV limit with a database-enforced three-batch-per-minute window. Review real data volume before switching list views to query-level pagination. The pipeline uses an accessible stage form on each deal. Support terms are stored per agreement and catalog terms can be updated in trusted SQL. The UptimeRobot Free pilot syncs authorized external checks and incidents on the configured schedule.
+Studio uses a single-team snapshot query and a 250-row prospect import limit with a database-enforced three-batch-per-minute window. Review real data volume before switching list views to query-level pagination. The pipeline uses an accessible stage form on each deal. Support terms are stored per agreement and catalog terms can be updated in trusted SQL. The UptimeRobot Free pilot syncs authorized external checks and incidents on the configured schedule.

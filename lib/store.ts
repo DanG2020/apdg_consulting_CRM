@@ -100,8 +100,8 @@ export function studioStore(userId: string, client?: SupabaseClient) {
     },
     async importBatch(rows: unknown[]) {
       type Batch = { limited: boolean; imported: number; merged: number; errors: { row:number; issue:string }[] };
-      if (!client) return (await query<{ batch: Batch }>("select studio_import_batch($1::jsonb) as batch",[JSON.stringify(rows)]))[0].batch;
-      const { data,error } = await client.rpc("studio_import_batch",{ p_rows: rows });
+      if (!client) return (await query<{ batch: Batch }>("select studio_import_prospects($1::jsonb) as batch",[JSON.stringify(rows)]))[0].batch;
+      const { data,error } = await client.rpc("studio_import_prospects",{ p_rows: rows });
       if (error) throw error;
       return data as Batch;
     },
