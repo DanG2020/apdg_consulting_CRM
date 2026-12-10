@@ -1,0 +1,247 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+
+const root = process.cwd();
+const { PGlite } = createRequire(join(root, "package.json"))("@electric-sql/pglite");
+const sales = "11111111-1111-4111-8111-111111111111";
+const admin = "22222222-2222-4222-8222-222222222222";
+const engineer = "33333333-3333-4333-8333-333333333333";
+const stranger = "55555555-5555-4555-8555-555555555555";
+const errorCode = code => error => error.code === code;
+let db;
+
+before(async () => {
+  db = await PGlite.create();
+  await db.exec(await readFile(join(root, "lib/demo-bootstrap.sql"), "utf8"));
+  const directory = join(root, "supabase/migrations");
+  for (const name of (await readdir(directory)).filter(name => name.endsWith(".sql")).sort()) {
+    await db.exec(await readFile(join(directory, name), "utf8"));
+  }
+  await db.exec(await readFile(join(root, "lib/local-members.sql"), "utf8"));
+  await db.query("insert into auth.users values($1)", [stranger]);
+});
+after(async () => { await db?.close(); });
+
+function as(role, id, run) {
+  return db.transaction(async tx => {
+    const localRoles = { anon: "set local role anon", authenticated: "set local role authenticated", service: "set local role service_role" };
+    await tx.exec(localRoles[role]);
+    await tx.query("select set_config('request.jwt.claim.sub',$1,true)", [id ?? ""]);
+    return run(tx);
+  });
+}
+
+function command(actor, operation, values) {
+  return as("authenticated", actor, tx => tx.query("select studio_referral_command($1,$2::jsonb)", [operation, JSON.stringify(values)]));
+}
+
+async function partner(name, details = {}) {
+  const email = name.toLowerCase().replaceAll(" ", "-") + "@example.test";
+  await command(sales, "partner-create", { name, email, ...details });
+  return (await db.query("select id,code from referral_partners where name=$1", [name])).rows[0];
+}
+
+function lookupCode(code) {
+  return as("service", null, async tx => (await tx.query("select studio_referral_code_active($1) as active", [code])).rows[0].active);
+}
+
+function inquiry(fields = {}) {
+  return {
+    reference: randomUUID(),
+    name: "Fictional Prospect",
+    email: randomUUID() + "@example.test",
+    description: "QA inquiry for an example project.",
+    business: "Test Cottage",
+    industry: "restaurant",
+    referralSeenAt: new Date().toISOString(),
+    ...fields,
+  };
+}
+
+async function receive(input) {
+  await as("service", null, tx => tx.query("select studio_receive_inquiry($1::jsonb)", [JSON.stringify(input)]));
+  return (await db.query("select * from referral_inquiries where id=$1", [input.reference])).rows[0];
+}
+
+async function company(name) {
+  return (await as("authenticated", sales, tx => tx.query("insert into companies(name) values($1) returning id", [name]))).rows[0].id;
+}
+
+async function deal(companyId) {
+  return (await as("authenticated", sales, tx => tx.query(
+    "select studio_create_lead($1,'Fictional software project',null,'Discovery call',null,1250000) as id", [companyId],
+  ))).rows[0].id;
+}
+
+async function referral(companyId, actor = sales) {
+  const { rows } = await as("authenticated", actor, tx => tx.query("select studio_referrals() as snapshot"));
+  return rows[0].snapshot.referrals.find(row => row.company_id === companyId);
+}
+
+test("referral reads and financial writes are separated by role", async () => {
+  const { id, code } = await partner("Permission Partner");
+  assert.match(code, /^[a-z0-9-]{3,40}$/);
+  assert.equal(await lookupCode(code), true);
+  await assert.rejects(as("anon", null, tx => tx.query("select * from referral_partners")), errorCode("42501"));
+  await assert.rejects(as("anon", null, tx => tx.query("select studio_referral_code_active($1)", [code])), errorCode("42501"));
+  await assert.rejects(as("authenticated", sales, tx => tx.query("select studio_receive_inquiry('{}'::jsonb)")), errorCode("42501"));
+  assert.equal((await as("authenticated", engineer, tx => tx.query("select * from referral_partners"))).rows.length, 0);
+  for (const user of [engineer, stranger]) {
+    await assert.rejects(as("authenticated", user, tx => tx.query("select studio_referrals()")), errorCode("42501"));
+    await assert.rejects(command(user, "partner-status", { id, status: "paused" }), errorCode("42501"));
+  }
+  await assert.rejects(as("authenticated", sales, tx => tx.query("update referral_partners set status='inactive'")), errorCode("42501"));
+  await command(sales, "partner-status", { id, status: "paused" });
+  assert.equal(await lookupCode(code), false);
+  assert.equal((await receive(inquiry({ referralCode: code }))).attribution, "unconfirmed");
+  await command(sales, "partner-status", { id, status: "active" });
+  assert.equal(await lookupCode(code), true);
+  assert.equal(await lookupCode("invented-code"), false);
+});
+
+test("trusted intake retains the demo and rejects duplicate, expired, and self-attribution", async () => {
+  const { id, code } = await partner("Intake Partner", { phone: "416-555-0148" });
+  const actual = inquiry({ referralCode: code, sourceRoute: "/not-trusted" });
+  const valid = await receive(actual);
+  assert.equal(valid.attribution, "validated");
+  assert.equal(valid.partner_id, id);
+  assert.equal(valid.source_route, "/demos/restaurant");
+  assert.deepEqual(await receive({ ...actual, description: "Replay cannot replace the original." }), valid);
+  const repeated = await receive({ ...actual, reference: randomUUID() });
+  assert.equal(repeated.attribution, "duplicate");
+  assert.equal(repeated.partner_id, null);
+  const invalid = await receive(inquiry({ referralCode: "wrong", industry: "retail" }));
+  assert.equal(invalid.source_route, "/demos/retail");
+  assert.equal(invalid.attribution, "unconfirmed");
+  assert.equal(invalid.partner_id, null);
+  const expired = await receive(inquiry({ referralCode: code, referralSeenAt: new Date(Date.now() - 31 * 86_400_000).toISOString() }));
+  assert.equal(expired.attribution, "expired");
+  assert.equal(expired.partner_id, null);
+  const future = await receive(inquiry({ referralCode: code, referralSeenAt: new Date(Date.now() + 180_000).toISOString() }));
+  assert.equal(future.attribution, "expired");
+  assert.equal((await receive(inquiry({ referralCode: code, email: "INTAKE-PARTNER@EXAMPLE.TEST" }))).attribution, "conflict");
+  assert.equal((await receive(inquiry({ referralCode: code, phone: "(416) 555 0148" }))).attribution, "conflict");
+  const ordinary = await receive(inquiry({ industry: undefined, intent: "partner" }));
+  assert.equal(ordinary.attribution, "direct");
+  assert.equal(ordinary.source_route, "/partners");
+  const intendedCompany = await company("QA Direct Company");
+  const differentCompany = await company("QA Direct Wrong Company");
+  await assert.rejects(command(engineer, "inquiry-link", { id: ordinary.id, company_id: intendedCompany }), errorCode("42501"));
+  await command(sales, "inquiry-link", { id: ordinary.id, company_id: intendedCompany });
+  await assert.rejects(command(sales, "inquiry-link", { id: ordinary.id, company_id: differentCompany }), errorCode("22023"));
+  const matched = (await db.query("select company_id,referral_id from referral_inquiries where id=$1", [ordinary.id])).rows[0];
+  assert.deepEqual(matched, { company_id: intendedCompany, referral_id: null });
+  assert.equal((await db.query("select count(*)::int as count from referral_inquiries where id=$1", [actual.reference])).rows[0].count, 1);
+});
+
+test("staff link introductions to the matching prospect and cannot grant eligibility to existing or duplicate clients", async () => {
+  const { id, code } = await partner("Workflow Partner", { company: "QA Related Company" });
+  const otherPartner = await partner("Other Workflow Partner");
+  const input = inquiry({ referralCode: code });
+  await receive(input);
+  const introduced = await company("QA Introduced Company");
+  const different = await company("QA Unrelated Company");
+  const wrongDeal = await deal(different);
+  await assert.rejects(command(sales, "register", { partner_id: otherPartner.id, company_id: introduced, inquiry_id: input.reference }), errorCode("22023"));
+  await assert.rejects(command(sales, "register", { partner_id: id, company_id: introduced, deal_id: wrongDeal, inquiry_id: input.reference }), errorCode("22023"));
+  await command(sales, "register", { partner_id: id, company_id: introduced, inquiry_id: input.reference });
+  const registered = await referral(introduced);
+  assert.equal(registered.source, "website");
+  assert.equal(registered.attribution, "validated");
+  assert.equal((await db.query("select referral_id from referral_inquiries where id=$1", [input.reference])).rows[0].referral_id, registered.id);
+  await assert.rejects(command(sales, "register", { partner_id: otherPartner.id, company_id: introduced }), errorCode("23505"));
+  await assert.rejects(command(sales, "link", { id: registered.id, deal_id: wrongDeal }), errorCode("22023"));
+  const rightDeal = await deal(introduced);
+  await command(sales, "link", { id: registered.id, deal_id: rightDeal });
+  const linked = await referral(introduced);
+  assert.equal(linked.deal_id, rightDeal);
+  assert.ok(linked.lead_id);
+
+  await command(sales, "register", { partner_id: id, company_id: different });
+  const existingPipeline = await referral(different);
+  assert.equal(existingPipeline.attribution, "existing");
+  await assert.rejects(command(sales, "eligible", { id: existingPipeline.id, note: "QA attempt" }), errorCode("22023"));
+  const priorClient = await company("QA Prior Client");
+  await db.query("insert into clients(company_id,created_at) values($1, now()-interval '1 day')", [priorClient]);
+  await command(sales, "register", { partner_id: id, company_id: priorClient });
+  const existingClient = await referral(priorClient);
+  assert.equal(existingClient.attribution, "existing");
+  await assert.rejects(command(sales, "eligible", { id: existingClient.id, note: "QA attempt" }), errorCode("22023"));
+  await command(sales, "reject", { id: existingClient.id, note: "Existing client predates introduction" });
+  assert.equal((await referral(priorClient)).status, "rejected");
+  assert.ok((await db.query("select 1 from referral_events where referral_id=$1 and kind='rejected'", [existingClient.id])).rows.length);
+  const related = await company("QA Related Company");
+  await command(sales, "register", { partner_id: id, company_id: related });
+  const conflict = await referral(related);
+  assert.equal(conflict.attribution, "conflict");
+  await assert.rejects(command(sales, "eligible", { id: conflict.id, note: "QA attempt" }), errorCode("22023"));
+});
+
+test("collected cents, approval resets, payout credits and audit events follow the referral lifecycle", async () => {
+  const { id: partnerId } = await partner("Settlement Partner");
+  const companyId = await company("QA Paid Company");
+  await command(sales, "register", { partner_id: partnerId, company_id: companyId });
+  const { id } = await referral(companyId);
+  const dealId = await deal(companyId);
+  await command(sales, "link", { id, deal_id: dealId });
+  assert.equal((await referral(companyId)).proposed_cents, 0);
+  await command(sales, "eligible", { id, note: "Qualified new prospect" });
+  const receipt = (amount, reference) => command(sales, "receipt", { id, amount_cents: amount, reference, note: "Cleared initial project revenue" });
+  const refund = (amount, reference) => command(sales, "refund", { id, amount_cents: amount, reference, note: "Initial project adjustment" });
+  const approve = actor => command(actor, "approve", { id, note: "Records checked" });
+  const paymentDate = new Date().toISOString().slice(0, 10);
+  const paid = actor => command(actor, "paid", { id, paid_on: paymentDate, note: "Manual payment reference QA" });
+  await assert.rejects(receipt(25000, "payment-1"), errorCode("22023"));
+  await as("authenticated", sales, tx => tx.query("update deals set stage='won' where id=$1", [dealId]));
+  await receipt(25000, "Payment-1");
+  assert.equal((await referral(companyId)).proposed_cents, 2500);
+  await assert.rejects(receipt(25000, "payment-1"), errorCode("23505"));
+  await receipt(30000, "payment-2");
+  assert.deepEqual(
+    [(await referral(companyId)).eligible_cents, (await referral(companyId)).proposed_cents],
+    [55000, 5500],
+  );
+  await assert.rejects(approve(sales), errorCode("42501"));
+  await assert.rejects(paid(admin), errorCode("22023"));
+  await approve(admin);
+  assert.equal((await referral(companyId)).approved_cents, 5500);
+  await assert.rejects(refund(55001, "too-much"), errorCode("22023"));
+  await refund(5000, "refund-1");
+  const stale = await referral(companyId);
+  assert.equal(stale.status, "eligible");
+  assert.equal(stale.approved_cents, 0);
+  assert.equal(stale.proposed_cents, 5000);
+  await assert.rejects(paid(admin), errorCode("22023"));
+  await approve(admin);
+  await assert.rejects(paid(sales), errorCode("42501"));
+  await paid(admin);
+  const completed = await referral(companyId);
+  assert.equal(completed.status, "paid");
+  assert.equal(completed.paid_cents, 5000);
+  await assert.rejects(paid(admin), errorCode("22023"));
+  await refund(10000, "refund-2");
+  const reversed = await referral(companyId);
+  assert.equal(reversed.status, "reversed");
+  assert.equal(reversed.paid_cents, 5000);
+  assert.equal(reversed.proposed_cents, 4000);
+  assert.equal(String(reversed.paid_on).slice(0, 10), paymentDate);
+  await receipt(15000, "payment-3");
+  const supplemental = await referral(companyId);
+  assert.equal(supplemental.status, "eligible");
+  assert.equal(supplemental.paid_cents, 5000);
+  assert.equal(supplemental.proposed_cents, 5500);
+  await approve(admin);
+  assert.equal((await referral(companyId)).approved_cents, 500);
+  await paid(admin);
+  assert.equal((await referral(companyId)).paid_cents, 5500);
+  const { rows } = await db.query("select kind,amount_cents,actor_id from referral_events where referral_id=$1", [id]);
+  assert.equal(rows.filter(event => event.kind === "paid").length, 2);
+  assert.ok(rows.some(event => event.kind === "approved" && event.actor_id === admin && event.amount_cents === 500));
+  assert.ok(rows.some(event => event.kind === "paid" && event.actor_id === admin && event.amount_cents === 5000));
+  assert.ok(rows.some(event => event.kind === "paid" && event.actor_id === admin && event.amount_cents === 500));
+  assert.ok(rows.some(event => event.kind === "refund" && event.actor_id === sales && event.amount_cents === -10000));
+});

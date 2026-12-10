@@ -1,11 +1,12 @@
 import { notFound } from "next/navigation";
 import { requireSession } from "../../../lib/access";
-import { canWrite } from "../../../lib/model";
+import { canSell, canWrite } from "../../../lib/model";
+import { Referrals } from "../../../components/referrals";
 import { Overview } from "../../../components/overview";
 import { Companies, CompanyRecord, Deals, DealRecord, Leads } from "../../../components/sales";
 import { ClientRecord, Clients, ProjectRecord, Projects, Settings, Tasks } from "../../../components/delivery";
 import { Incidents, SiteHealth, SiteHealthRecord } from "../../../components/site-health";
-import { Flash, param, type Search } from "../../../components/ui";
+import { Empty, Flash, PageTitle, Panel, param, type Search } from "../../../components/ui";
 import { activeMonitorProvider, pilotConfigured } from "../../../lib/provider-server";
 
 export default async function StudioRoute({ params,searchParams }: { params:Promise<{segments:string[]}>; searchParams:Promise<Search> }) {
@@ -36,6 +37,16 @@ export default async function StudioRoute({ params,searchParams }: { params:Prom
     }
   } else {
     switch (area) {
+      case "referrals": {
+        if (!canSell(member)) break;
+        const referrals = await store.referrals();
+        content = referrals
+          ? <Referrals data={data} member={member} referrals={referrals} />
+          : <><PageTitle title="Referral Partners" /><Panel title="Setup pending">
+              <Empty>Apply the referral database migration to enable the inquiry inbox and partner records.</Empty>
+            </Panel></>;
+        break;
+      }
       case "overview": content = <Overview data={data} firstName={member.display_name.split(" ")[0]} writable={canWrite(member)} health={await store.health()} />; break;
       case "companies": content = <Companies data={data} member={member} search={search} />; break;
       case "leads": content = <Leads data={data} member={member} search={search} />; break;

@@ -12,7 +12,9 @@ import { canSell, canWrite, criteriaKeys, projectStages, stages } from "../lib/m
 import { importPreview, maxCsvBytes, maxImportRows } from "../lib/import";
 import { cents, coordinates, dbMessage, id, optionalDate, optionalId, required, text, url } from "../lib/validation";
 
-const routes = ["overview","companies","leads","deals","tasks","clients","projects","sites","settings"];
+import { referralOperation } from "../lib/referrals";
+
+const routes = ["referrals","overview","companies","leads","deals","tasks","clients","projects","sites","settings"];
 function safePath(value: FormDataEntryValue | null) {
   if (typeof value !== "string" || !/^\/[a-z]+(?:\/[0-9a-f-]{36})?$/.test(value)) return "/overview";
   return routes.includes(value.split("/")[1]) ? value : "/overview";
@@ -77,7 +79,7 @@ export async function mutate(form: FormData) {
   const returnTo = safePath(form.get("return_to"));
   const command = form.get("command");
   const values = Object.fromEntries(form);
-  const salesCommands = ["company","prospect-review","contact","lead","qualification","deal","convert","client"];
+  const salesCommands = ["referral","company","prospect-review","contact","lead","qualification","deal","convert","client"];
   if (!canWrite(member) || (typeof command === "string" && salesCommands.includes(command) && !canSell(member))) {
     redirect(notify(returnTo,"error","Your role cannot make this change."));
   }
@@ -96,6 +98,15 @@ export async function mutate(form: FormData) {
         const { id: record, verification, source_urls, tags, ...fields } = entry;
         await store.save("companies", { ...fields, ...verificationFields(verification, source_urls), tags: tags.split(",").map(value => value.trim()).filter(Boolean) }, record ?? undefined);
         saved = "Company saved.";
+        break;
+      }
+      case "referral": {
+        const {op,payload} = referralOperation(values);
+        if ((op==="approve" || op==="paid") && member.role!=="admin") {
+          throw new z.ZodError([{code:"custom",path:[],message:"Only a Studio administrator can approve or record payment."}]);
+        }
+        await store.referralCommand(op,payload);
+        saved = "Referral workspace updated.";
         break;
       }
       case "prospect-review": {

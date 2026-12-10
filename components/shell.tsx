@@ -5,11 +5,11 @@ import { usePathname } from "next/navigation";
 import { Activity, FolderKanban, Globe2, LayoutDashboard, LogOut, Menu, Settings2, Target } from "lucide-react";
 import { useRef, type ReactNode } from "react";
 import { signOut } from "../app/actions";
-import { roles, type Member } from "../lib/model";
+import { canSell, roles, type Member } from "../lib/model";
 
 const sections = [
   { name:"Overview", href:"/overview", Icon:LayoutDashboard, links:[] },
-  { name:"Sales", href:"/leads", Icon:Target, links:[["Prospects","/leads"],["Companies","/companies"],["Pipeline","/deals"],["Follow-ups","/tasks"]] },
+  { name:"Sales", href:"/leads", Icon:Target, links:[["Prospects","/leads"],["Companies","/companies"],["Pipeline","/deals"],["Follow-ups","/tasks"],["Referral Partners","/referrals"]] },
   { name:"Clients & Projects", href:"/clients", Icon:FolderKanban, links:[["Clients","/clients"],["Projects","/projects"]] },
   { name:"Site Health", href:"/sites", Icon:Activity, links:[["Websites","/sites"],["Incidents","/incidents"]] },
 ] as const;
@@ -48,7 +48,7 @@ export function Shell({ children, member, mode }: { children: ReactNode; member:
         </details>
       </header>
       {active && active.links.length > 0 && <nav className="section-nav" aria-label={active.name + " pages"}>
-        {active.links.map(([name,href])=><Link key={href} href={href} aria-current={href===area ? "page" : undefined}>
+        {active.links.filter(([,href])=>href!=="/referrals" || canSell(member)).map(([name,href])=><Link key={href} href={href} aria-current={href===area ? "page" : undefined}>
           {href==="/sites" && <Globe2 size={15} aria-hidden="true"/>}{name}
         </Link>)}
       </nav>}

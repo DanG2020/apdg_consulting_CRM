@@ -6,13 +6,18 @@ import type { Member, Snapshot } from "./model";
 import { localMode } from "./config";
 import type { HealthData, MonitorCheck, MonitorIncident } from "./monitoring";
 
+import type { ReferralSnapshot } from "./referrals";
+
 type Table = "companies" | "contacts" | "leads" | "deals" | "activities" | "tasks" | "clients" | "projects" | "milestones" | "sites" | "saved_profiles";
 type Payload = Record<string, unknown>;
 const globalDb = globalThis as typeof globalThis & { studioDatabases?: Map<string, Promise<PGlite>> };
 
 async function initLocal(mode: NonNullable<ReturnType<typeof localMode>>) {
   const { PGlite } = await import("@electric-sql/pglite");
-  const storage = join(process.cwd(), ".studio", mode === "samples" ? "postgres" : mode);
+  const instance = process.env.STUDIO_QA_INSTANCE;
+  const localFolder = mode==="qa" && instance && /^[a-z0-9-]{1,30}$/.test(instance)
+    ? "qa-"+instance : mode==="samples" ? "postgres" : mode;
+  const storage = join(process.cwd(), ".studio", localFolder);
   await mkdir(storage, { recursive: true });
   const db = await PGlite.create(storage);
   const { rows } = await db.query<{ exists: boolean }>("select to_regclass('public.studio_members') is not null as exists");
@@ -36,13 +41,29 @@ async function initLocal(mode: NonNullable<ReturnType<typeof localMode>>) {
   return db;
 }
 
+async function localDatabase(mode: NonNullable<ReturnType<typeof localMode>>) {
+  const databases = globalDb.studioDatabases ??= new Map<string, Promise<PGlite>>();
+  if (!databases.has(mode)) databases.set(mode, initLocal(mode).catch(error => { databases.delete(mode); throw error; }));
+  return databases.get(mode)!;
+}
+
+export async function localInquiryService<T>(op: "studio_referral_code_active" | "studio_receive_inquiry", args: Record<string,unknown>) {
+  if (localMode()!=="qa") throw new Error("Local inquiry storage requires QA mode");
+  const db = await localDatabase("qa");
+  return db.transaction(async tx => {
+    await tx.exec("set local role service_role");
+    const result = op==="studio_referral_code_active"
+      ? await tx.query<{data:T}>("select public.studio_referral_code_active($1) as data", [args.p_code])
+      : await tx.query<{data:T}>("select public.studio_receive_inquiry($1::jsonb) as data", [JSON.stringify(args.p_data)]);
+    return result.rows[0].data;
+  });
+}
+
 export function studioStore(userId: string, client?: SupabaseClient) {
   async function query<T>(sql: string, params: unknown[] = []) {
     const mode = localMode();
     if (client || !mode) throw new Error("Local database unavailable");
-    const databases = globalDb.studioDatabases ??= new Map<string, Promise<PGlite>>();
-    if (!databases.has(mode)) databases.set(mode, initLocal(mode).catch(error => { databases.delete(mode); throw error; }));
-    const db = await databases.get(mode)!;
+    const db = await localDatabase(mode);
     return db.transaction(async tx => {
       await tx.exec("set local role authenticated");
       await tx.query("select set_config('request.jwt.claim.sub',$1,true)", [userId]);
@@ -61,6 +82,21 @@ export function studioStore(userId: string, client?: SupabaseClient) {
       const { data, error } = await client.rpc("studio_snapshot");
       if (error) throw error;
       return data as Snapshot;
+    },
+    async referrals(): Promise<ReferralSnapshot | null> {
+      if (!client) return (await query<{data:ReferralSnapshot}>("select public.studio_referrals() as data"))[0].data;
+      const {data,error} = await client.rpc("studio_referrals");
+      if (error?.code === "PGRST202" || error?.code === "42883") return null;
+      if (error) throw error;
+      return data as ReferralSnapshot;
+    },
+    async referralCommand(op: string, fields: Payload) {
+      if (!client) {
+        await query("select public.studio_referral_command($1,$2::jsonb)",[op,JSON.stringify(fields)]);
+        return;
+      }
+      const {error} = await client.rpc("studio_referral_command",{p_op:op,p_data:fields});
+      if (error) throw error;
     },
     async health(): Promise<HealthData> {
       if (!client) {
