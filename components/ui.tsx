@@ -15,8 +15,8 @@ export function Flash({ search }: { search: Search }) {
   if (error) return <p className="flash error" role="alert">{error.slice(0,250)}</p>;
   if (saved) return <p className="flash" role="status">{saved.slice(0,250)}</p>;
 }
-export function Panel({ title, desc, action, children }: { title: string; desc?: string; action?: ReactNode; children: ReactNode }) {
-  return <section className="panel"><div className="panel-heading"><div><h2>{title}</h2>{desc && <p>{desc}</p>}</div>{action}</div>{children}</section>;
+export function Panel({ title, desc, action, children, id }: { title: string; desc?: string; action?: ReactNode; children: ReactNode; id?: string }) {
+  return <section className="panel" id={id} tabIndex={id ? -1 : undefined}><div className="panel-heading"><div><h2>{title}</h2>{desc && <p>{desc}</p>}</div>{action}</div>{children}</section>;
 }
 export function Empty({ children }: { children: ReactNode }) { return <p className="empty">{children}</p>; }
 export function Badge({ tone = "neutral", children }: { tone?: string; children: ReactNode }) {

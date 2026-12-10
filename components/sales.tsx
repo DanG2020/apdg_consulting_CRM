@@ -2,7 +2,7 @@ import Link from "next/link";
 import { CalendarDays, Download, ListChecks, Plus, Search as SearchIcon, ShieldCheck, Target } from "lucide-react";
 import { canSell, canWrite, criteriaKeys, dateLabel, filterLeads, isPrimeResearch, money, ownerName, scoreLead, stages, today, type Company, type Criteria, type Deal, type Member, type Snapshot } from "../lib/model";
 import { CsvUpload } from "./csv-upload";
-import { ActivityForm, CompanyForm, ContactForm, DealForm, LeadForm, QualificationForm, TaskForm } from "./forms";
+import { ActivityForm, CompanyForm, ContactForm, DealForm, LeadForm, ProspectReviewForm, QualificationForm, TaskForm, verificationLabels } from "./forms";
 import { Badge, Disclosure, Empty, External, Field, Form, options, owners, PageTitle, Panel, param, StageBadge, TextLink, type Search } from "./ui";
 
 export function Activities({ data, companyId, contactId }: { data:Snapshot; companyId:string; contactId?:string }) {
@@ -28,10 +28,10 @@ export function Companies({ data, member, search }: { data:Snapshot; member:Memb
   </>;
 }
 
-function ResearchDetails({company}:{company:Company}) {
+function ResearchDetails({ company, path, canReview }: { company:Company; path:string; canReview:boolean }) {
   const research = company.prospect_research;
   if (!research?.file_name) return null;
-  return <Panel title="Imported prospect research" desc="Confirm the source findings before using them in outreach.">
+  return <Panel id="prospect-review" title="Imported prospect research" desc="Confirm the source findings before using them in outreach.">
     <section className="research-detail">
       <h3>Reported observations</h3>
       <dl className="facts">
@@ -56,6 +56,10 @@ function ResearchDetails({company}:{company:Company}) {
       </dl>
       {research.fit_notes && <p className="note-block">{research.fit_notes}</p>}
     </section>
+    {canReview && <section className="research-detail">
+      <h3>Update verification</h3>
+      <ProspectReviewForm path={path} company={company} />
+    </section>}
   </Panel>;
 }
 
@@ -63,8 +67,12 @@ export function CompanyRecord({ data, company, member }: { data:Snapshot; compan
   const path = `/companies/${company.id}`;
   const contacts = data.contacts.filter(contact => contact.company_id === company.id);
   const deals = data.deals.filter(deal => deal.company_id === company.id);
-  return <><PageTitle title={company.name} copy={[company.industry,company.city,company.province].filter(Boolean).join(" · ")} back={company.prospect_research?.file_name ? ["/leads","Prospects"] : ["/companies","Companies"]}>
-    <Badge tone={company.verification === "verified" ? "green" : "neutral"}>{company.verification}</Badge></PageTitle>
+  const isProspect = Boolean(company.prospect_research?.file_name);
+  const canReview = canSell(member);
+  return <><PageTitle title={company.name} copy={[company.industry,company.city,company.province].filter(Boolean).join(" · ")} back={isProspect ? ["/leads","Prospects"] : ["/companies","Companies"]}>
+    <Badge tone={company.verification === "verified" ? "green" : "neutral"}>{verificationLabels[company.verification]}</Badge>
+    {isProspect && canReview && <a className="button primary" href="#prospect-review"><ShieldCheck size={17} aria-hidden="true" />Review Prospect</a>}
+  </PageTitle>
     <div className="split">
       <Panel title="Company profile"><dl className="facts"><dt>Website</dt><dd>{company.website ? <External url={company.website}>{company.website}</External> : "Not recorded"}</dd>
         <dt>Owner</dt><dd>{ownerName(data.members,company.owner_id)}</dd><dt>Lead source</dt><dd>{company.source || "Not recorded"}</dd>
@@ -76,7 +84,7 @@ export function CompanyRecord({ data, company, member }: { data:Snapshot; compan
         {company.ai_findings && <div className="queue-footer"><div><strong>AI findings · unverified</strong><p className="note-block">{company.ai_findings}</p></div></div>}
         {canSell(member) && <Disclosure title="Edit company"><CompanyForm path={path} data={data} company={company} /></Disclosure>}
       </Panel>
-      <ResearchDetails company={company} />
+      <ResearchDetails company={company} path={path} canReview={canReview} />
       <Panel title="Opportunities">
         {deals.map(deal => <div className="line-item" key={deal.id}><Link href={`/deals/${deal.id}`}>{deal.title}</Link><StageBadge stage={deal.stage} /></div>)}
         {!deals.length && <Empty>No opportunities yet.</Empty>}

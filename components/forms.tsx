@@ -1,6 +1,15 @@
 import { dateLabel, projectStages, stages, type Company, type Contact, type Client, type Deal, type Lead, type Project, type Site, type Snapshot } from "../lib/model";
 import { Disclosure, Field, Form, options, owners } from "./ui";
 
+export const verificationLabels = { unverified:"Unverified", partial:"Partially verified", verified:"Verified" };
+
+export function ProspectReviewForm({ path, company }: { path: string; company: Company }) {
+  return <Form command="prospect-review" path={path} values={{ id:company.id }} label="Save verification">
+    <Field name="verification" label="Verification status" value={company.verification} options={options(verificationLabels)} />
+    <Field name="source_urls" label="Source URLs" value={company.source_urls.join("\n")} hint="Add one URL per line. Mark a prospect Verified only after checking the evidence. Verified status requires a source URL." long />
+  </Form>;
+}
+
 export function CompanyForm({ path, data, company }: { path: string; data: Snapshot; company?: Company }) {
   return <Form command="company" path={path} values={{ id:company?.id }} label="Save company">
     <Field name="name" label="Business name" value={company?.name} required />
@@ -15,7 +24,7 @@ export function CompanyForm({ path, data, company }: { path: string; data: Snaps
     <Field name="source" label="Lead source" value={company?.source} />
     <Field name="researched_on" label="Research date" type="date" value={company?.researched_on} />
     {company?.prospect_research?.file_name && <Field name="prospect_priority" label="Review priority" value={company.prospect_priority} options={options({"":"No priority assigned",high:"High",normal:"Normal",low:"Low"})} hint="Your priority is separate from the original fit category." />}
-    <Field name="verification" label="Verification" value={company?.verification ?? "unverified"} options={options({unverified:"Unverified",partial:"Partially verified",verified:"Verified"})} />
+    <Field name="verification" label="Verification" value={company?.verification ?? "unverified"} options={options(verificationLabels)} />
     <Field name="ecommerce" label="Ecommerce observed" value={company?.ecommerce ?? "unknown"} options={options({unknown:"Unknown",observed:"Observed",not_observed:"Not observed"})} />
     <Field name="tags" label="Tags" value={company?.tags.join(", ")} hint="Separate tags with commas." />
     <Field name="latitude" label="Latitude" type="number" step="any" value={company?.latitude} />

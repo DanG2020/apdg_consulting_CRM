@@ -19,6 +19,15 @@ function safePath(value: FormDataEntryValue | null) {
 }
 const notify = (path: string, kind: "saved" | "error", message: string) => `${path}?${kind}=${encodeURIComponent(message)}`;
 
+const verificationStatus = z.enum(["unverified","partial","verified"]);
+function verificationFields(verification: z.infer<typeof verificationStatus>, sources: string) {
+  const source_urls = sources.split(/\r?\n/).map(value => value.trim()).filter(Boolean).map(value => url.parse(value));
+  if (verification === "verified" && !source_urls.length) {
+    throw new z.ZodError([{ code:"custom", path:["source_urls"], message:"Add a source URL before marking a company verified." }]);
+  }
+  return { verification, source_urls, verified_at: verification === "verified" ? new Date().toISOString() : null };
+}
+
 export async function signIn(form: FormData) {
   const values = z.object({ email: z.email().max(254), password: z.string().min(1).max(256) }).safeParse(Object.fromEntries(form));
   const client = await supabase();
@@ -68,7 +77,7 @@ export async function mutate(form: FormData) {
   const returnTo = safePath(form.get("return_to"));
   const command = form.get("command");
   const values = Object.fromEntries(form);
-  const salesCommands = ["company","contact","lead","qualification","deal","convert","client"];
+  const salesCommands = ["company","prospect-review","contact","lead","qualification","deal","convert","client"];
   if (!canWrite(member) || (typeof command === "string" && salesCommands.includes(command) && !canSell(member))) {
     redirect(notify(returnTo,"error","Your role cannot make this change."));
   }
@@ -80,15 +89,19 @@ export async function mutate(form: FormData) {
         const entry = z.object({
           id: optionalId, name: required(), industry: text(), category: text(), city: text(), region: text(), province: text(40),
           website: url, company_size: text(100), source: text(), source_urls: text(6000), researched_on: optionalDate,
-          verification: z.enum(["unverified","partial","verified"]), owner_id: optionalId, notes: text(6000), ai_findings: text(3000), tags: text(600),
+          verification: verificationStatus, owner_id: optionalId, notes: text(6000), ai_findings: text(3000), tags: text(600),
           prospect_priority: z.enum(["","high","normal","low"]).optional(),
           ecommerce: z.enum(["unknown","observed","not_observed"]), latitude: coordinates, longitude: coordinates, coordinate_source: url,
         }).parse(values);
-        const source_urls = entry.source_urls.split(/\r?\n/).map(value => value.trim()).filter(Boolean).map(value => url.parse(value));
-        if (entry.verification === "verified" && !source_urls.length) throw new z.ZodError([{ code:"custom", path:["source_urls"], message:"Add a source URL before marking a company verified." }]);
-        const { id: record, ...fields } = entry;
-        await store.save("companies", { ...fields, source_urls, tags: entry.tags.split(",").map(value => value.trim()).filter(Boolean), verified_at: entry.verification === "verified" ? new Date().toISOString() : null }, record ?? undefined);
+        const { id: record, verification, source_urls, tags, ...fields } = entry;
+        await store.save("companies", { ...fields, ...verificationFields(verification, source_urls), tags: tags.split(",").map(value => value.trim()).filter(Boolean) }, record ?? undefined);
         saved = "Company saved.";
+        break;
+      }
+      case "prospect-review": {
+        const entry = z.object({ id, verification: verificationStatus, source_urls: text(6000) }).parse(values);
+        await store.save("companies", verificationFields(entry.verification, entry.source_urls), entry.id);
+        saved = "Prospect verification updated.";
         break;
       }
       case "contact": {

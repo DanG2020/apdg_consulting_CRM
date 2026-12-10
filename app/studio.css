@@ -138,6 +138,7 @@ input[type="file"]::file-selector-button { margin-right: .55rem; }
 .import-results th:first-child { min-inline-size: 3.25rem; }
 .import-results td, .prospect-results td { overflow-wrap: anywhere; }
 .import-results td:nth-child(2) { min-inline-size: 13rem; }
+#prospect-review { scroll-margin-top: 1rem; }
 .research-detail + .research-detail { padding-top: 1rem; margin-top: 1rem; border-top: 1px solid var(--line); }
 .research-detail h3 { margin-bottom: .65rem; }
 table { width: 100%; border-collapse: collapse; font-size: .9rem; }
