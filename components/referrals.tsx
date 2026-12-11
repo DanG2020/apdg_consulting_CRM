@@ -53,7 +53,7 @@ export function Referrals({ data, referrals: snapshot, member }: { data:Snapshot
   const { partners, referrals, inquiries, events } = snapshot;
   const isAdmin = member.role === "admin";
   const companyNames = new Map(data.companies.map(company=>[company.id,company.name]));
-  const dealNames = new Map(data.deals.map(deal=>[deal.id,deal.title]));
+  const dealsById = new Map(data.deals.map(deal=>[deal.id,deal]));
   const partnerNames = new Map(partners.map(partner=>[partner.id,partner.name]));
   const companyOptions = data.companies.map((company):[string,string]=>[company.id,company.name]);
   const dealOptions = data.deals.map((deal):[string,string]=>[deal.id,companyNames.get(deal.company_id) + " · " + deal.title]);
@@ -70,7 +70,7 @@ export function Referrals({ data, referrals: snapshot, member }: { data:Snapshot
     <div className="metric-grid">
       <a className="metric" href="#referral-inbox"><span>Inquiries to review</span><strong>{unlinkedInquiries.length}</strong><small>Match to an existing company</small></a>
       <a className="metric" href="#referral-register"><span>Eligible project receipts</span><strong>{money(total.eligible)}</strong><small>Collected revenue after refunds</small></a>
-      <a className="metric" href="#referral-register"><span>Approved, unpaid</span><strong>{money(total.approved)}</strong><small>Ready for manual payment</small></a>
+      <a className="metric" href="#referral-register"><span>Approved, unpaid</span><strong>{money(total.approved)}</strong><small>Check approval before sending funds</small></a>
       <a className="metric" href="#referral-register"><span>Recorded payouts</span><strong>{money(total.paid)}</strong><small>Paid commission history</small></a>
     </div>
 
@@ -157,13 +157,14 @@ export function Referrals({ data, referrals: snapshot, member }: { data:Snapshot
       </Panel>
     </div>
 
-    <Panel id="referral-register" title="Introductions and commissions" desc="Use collected revenue from the first eligible project. Studio proposes 10% of the eligible amount and records manual approval and payment.">
+    <Panel id="referral-register" title="Introductions and commissions" desc="Link a won opportunity and record cleared client payments for the first eligible project. Studio proposes 10% of the eligible amount for admin approval. Send an approved payout separately and record the bank confirmation here.">
       {activePartners.length&&companyOptions.length ? <Disclosure title="Register a manual introduction" add>
         <RegisterForm partners={activePartners} companies={companyOptions} deals={dealOptions} />
       </Disclosure> : <p className="muted">Add an active partner and a CRM company to register an introduction.</p>}
       {referrals.length ? referrals.map(referral=>{
         const company=companyNames.get(referral.company_id??"");
-        const linkedDeal=referral.deal_id?dealNames.get(referral.deal_id):undefined;
+        const linkedDeal=referral.deal_id?dealsById.get(referral.deal_id):undefined;
+        const won=linkedDeal?.stage==="won";
         const relatedDeals=data.deals.filter(deal=>deal.company_id===referral.company_id).map((deal):[string,string]=>[deal.id,deal.title]);
         const history=events.filter(event=>event.referral_id===referral.id);
         const paid=referral.paid_cents??0;
@@ -181,7 +182,7 @@ export function Referrals({ data, referrals: snapshot, member }: { data:Snapshot
           </div>
           <dl className="facts">
             <dt>Attribution</dt><dd>{label(referral.attribution)} · {label(referral.source)}</dd>
-            <dt>Opportunity</dt><dd>{referral.deal_id ? <Link href={"/deals/"+referral.deal_id}>{linkedDeal||"Open opportunity"}</Link> : "Not linked"}</dd>
+            <dt>Opportunity</dt><dd>{referral.deal_id ? <Link href={"/deals/"+referral.deal_id}>{linkedDeal?.title||"Open opportunity"}</Link> : "Not linked"}</dd>
             <dt>Eligible receipts</dt><dd>{money(referral.eligible_cents??0)}</dd><dt>Proposed</dt><dd>{money(proposed)}</dd>
             <dt>Approved, unpaid</dt><dd>{money(referral.approved_cents??0)}</dd><dt>Paid</dt><dd>{money(paid)}{referral.paid_on ? " · "+dateLabel(referral.paid_on) : ""}</dd>
           </dl>
@@ -198,17 +199,19 @@ export function Referrals({ data, referrals: snapshot, member }: { data:Snapshot
               <Form command="referral" path={path} values={{op:"reject",id:referral.id}} label="Reject introduction"><Field name="note" label="Reason for rejection" required long /></Form>
             </div>
           </Disclosure>}
-          {canRecordRevenue&&referral.deal_id&&<Disclosure title="Record a project receipt"><ReceiptForm id={referral.id} op="receipt" /></Disclosure>}
+          {canRecordRevenue&&linkedDeal&&!won&&<p className="monitor-notice">The linked opportunity must be marked Won before recording a new client payment or paying a commission.</p>}
+          {canRecordRevenue&&won&&<Disclosure title="Record a cleared client payment"><ReceiptForm id={referral.id} op="receipt" /></Disclosure>}
           {referral.deal_id&&(referral.eligible_cents??0)>0&&<Disclosure title="Record a project refund"><ReceiptForm id={referral.id} op="refund" /></Disclosure>}
-          {isAdmin&&referral.status==="eligible"&&outstanding>0&&<Disclosure title="Approve commission">
+          {isAdmin&&won&&referral.status==="eligible"&&outstanding>0&&<Disclosure title="Approve commission">
             <Form command="referral" path={path} values={{op:"approve",id:referral.id}} label={"Approve "+money(outstanding)}>
               <Field name="note" label="Approval note" required long hint="Approval is recorded here. Payment is made separately." />
             </Form>
           </Disclosure>}
-          {isAdmin&&referral.status==="approved"&&<Disclosure title="Record a manual payout">
+          {isAdmin&&won&&referral.status==="approved"&&<Disclosure title="Record a manual payout">
             <Form command="referral" path={path} values={{op:"paid",id:referral.id}} label={"Record "+money(referral.approved_cents??0)+" as paid"}>
               <Field name="paid_on" label="Actual payment date" type="date" required />
-              <Field name="note" label="Payment reference or note" required long hint="Record this only after the payment has been sent." />
+              <Field name="reference" label="Bank or transfer reference" required hint="Enter the confirmation reference from the completed payment." />
+              <Field name="note" label="Reconciliation note" required long hint="Record this payout after sending it through your bank." />
             </Form>
           </Disclosure>}
           <Disclosure title="Referral history">

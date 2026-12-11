@@ -12,6 +12,13 @@ APDG Studio provides the private **Sales → Referral Partners** workspace. It p
 
 The inquiries route accepts a bearer-authenticated server request and returns a generic acknowledgement. The Studio inbox and financial records require a signed-in administrator or sales role. Approval and manual-payment recording require an administrator. Retain source claims and accounting records only for an approved period.
 
+## Record and reconcile a payout
+
+1. Match the inquiry to the new client and link the opportunity for their first eligible project. Review attribution and document eligibility using the agreed terms.
+2. When the client accepts, move the linked opportunity to Won. From the bank or processor records, confirm that the payment cleared. Record only the eligible collected amount and its unique transaction reference. Attach the invoice and payment evidence in your bookkeeping records.
+3. During reconciliation, record any credits or refunds. Check the calculated commission against the written terms and prior payouts. An administrator approves the outstanding amount.
+4. Send the approved amount through your business bank. Once it completes, an administrator records the actual date, the bank confirmation reference, and a reconciliation note in Studio. The CRM keeps the history. The bank and bookkeeping records show that the transfer happened.
+
 ## Local integration
 
 Start Studio in QA mode with `STUDIO_INQUIRY_TOKEN` and run `node scripts/demo.mjs --qa`. Run the marketing development server with the same bearer, a separate signing secret, and `STUDIO_INQUIRY_WEBHOOK_URL=http://127.0.0.1:3110/api/inquiries`. Use fictional QA company and partner data. Neither demo’s order or reservation interface sends customer information anywhere.

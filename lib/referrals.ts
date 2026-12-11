@@ -25,7 +25,7 @@ const operations = z.discriminatedUnion("op",[
   z.object({op:z.literal("receipt"),...payment}),
   z.object({op:z.literal("refund"),...payment}),
   z.object({op:z.literal("approve"),id,note}),
-  z.object({op:z.literal("paid"),id,paid_on:z.iso.date(),note}),
+  z.object({op:z.literal("paid"),id,paid_on:z.iso.date(),reference:required(120),note}),
 ]);
 
 export function referralOperation(values: Record<string,unknown>) {

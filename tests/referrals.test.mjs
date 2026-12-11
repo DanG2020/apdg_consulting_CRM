@@ -200,9 +200,11 @@ test("collected cents, approval resets, payout credits and audit events follow t
   const refund = (amount, reference) => command(sales, "refund", { id, amount_cents: amount, reference, note: "Initial project adjustment" });
   const approve = actor => command(actor, "approve", { id, note: "Records checked" });
   const paymentDate = new Date().toISOString().slice(0, 10);
-  const paid = actor => command(actor, "paid", { id, paid_on: paymentDate, note: "Manual payment reference QA" });
+  const paid = (actor, reference = "payout-1") => command(actor, "paid", { id, paid_on: paymentDate, reference, note: "Manual payment reference QA" });
   await assert.rejects(receipt(25000, "payment-1"), errorCode("22023"));
   await as("authenticated", sales, tx => tx.query("update deals set stage='won' where id=$1", [dealId]));
+  await assert.rejects(approve(admin), errorCode("22023"));
+  await assert.rejects(paid(admin), errorCode("22023"));
   await receipt(25000, "Payment-1");
   assert.equal((await referral(companyId)).proposed_cents, 2500);
   await assert.rejects(receipt(25000, "payment-1"), errorCode("23505"));
@@ -224,6 +226,8 @@ test("collected cents, approval resets, payout credits and audit events follow t
   await assert.rejects(paid(admin), errorCode("22023"));
   await approve(admin);
   await assert.rejects(paid(sales), errorCode("42501"));
+  await assert.rejects(paid(admin, " "), errorCode("23514"));
+  assert.equal((await referral(companyId)).status, "approved");
   await paid(admin);
   const completed = await referral(companyId);
   assert.equal(completed.status, "paid");
@@ -242,9 +246,12 @@ test("collected cents, approval resets, payout credits and audit events follow t
   assert.equal(supplemental.proposed_cents, 5500);
   await approve(admin);
   assert.equal((await referral(companyId)).approved_cents, 500);
-  await paid(admin);
+  await assert.rejects(paid(admin, "PAYOUT-1"), errorCode("23505"));
+  assert.equal((await referral(companyId)).status, "approved");
+  await paid(admin, "payout-2");
   assert.equal((await referral(companyId)).paid_cents, 5500);
-  const { rows } = await db.query("select kind,amount_cents,actor_id from referral_events where referral_id=$1", [id]);
+  const { rows } = await db.query("select kind,amount_cents,actor_id,reference from referral_events where referral_id=$1", [id]);
+  assert.deepEqual(rows.filter(event => event.kind === "paid").map(event => event.reference).sort(), ["payout-1", "payout-2"]);
   assert.equal(rows.filter(event => event.kind === "paid").length, 2);
   assert.ok(rows.some(event => event.kind === "approved" && event.actor_id === admin && event.amount_cents === 500));
   assert.ok(rows.some(event => event.kind === "paid" && event.actor_id === admin && event.amount_cents === 5000));
