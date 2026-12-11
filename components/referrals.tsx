@@ -13,7 +13,7 @@ const labels: Record<string,string> = {
   rejected:"Rejected", reversed:"Reversed", validated:"Referral code matched",
   claimed:"Referral claimed", none:"Direct inquiry", manual:"Manual introduction",
   duplicate:"Duplicate introduction", existing:"Existing company", self_referral:"Possible self-referral",
-  website:"Website inquiry", direct:"Direct inquiry", restaurant:"Restaurant", retail:"Clothing and retail",
+  website:"Website inquiry", direct:"Direct inquiry", restaurant:"Restaurant", retail:"Clothing and retail", clinic:"Naturopathic Clinic",
   receipt:"Receipt", refund:"Refund", approve:"Commission approved", register:"Introduction registered",
 };
 
@@ -109,6 +109,7 @@ export function Referrals({ data, referrals: snapshot, member }: { data:Snapshot
             {partner.status==="active" && <div className="title-actions">
               <External url={publicSite+"/demos/restaurant?ref="+code}>Restaurant referral link</External>
               <External url={publicSite+"/demos/retail?ref="+code}>Retail referral link</External>
+              <External url={publicSite+"/demos/clinic?ref="+code}>Clinic referral link</External>
             </div>}
             {partner.notes && <p className="note-block">{partner.notes}</p>}
             <Disclosure title={"Change status for "+partner.name}>

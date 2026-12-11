@@ -110,6 +110,12 @@ test("trusted intake retains the demo and rejects duplicate, expired, and self-a
   assert.equal(valid.attribution, "validated");
   assert.equal(valid.partner_id, id);
   assert.equal(valid.source_route, "/demos/restaurant");
+  const clinic = await receive(inquiry({ referralCode: code, industry: "clinic" }));
+  assert.equal(clinic.industry, "clinic");
+  assert.equal(clinic.source_route, "/demos/clinic");
+  assert.equal(clinic.attribution, "validated");
+  assert.equal(clinic.partner_id, id);
+  await assert.rejects(receive(inquiry({ industry: "unsupported" })), errorCode("22023"));
   assert.deepEqual(await receive({ ...actual, description: "Replay cannot replace the original." }), valid);
   const repeated = await receive({ ...actual, reference: randomUUID() });
   assert.equal(repeated.attribution, "duplicate");

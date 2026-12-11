@@ -49,7 +49,7 @@ export const websiteInquiry = z.object({
   description:z.string().trim().min(20).max(3000),
   startDate:z.iso.date().optional(),
   intent:z.literal("partner").optional(),
-  industry:z.enum(["restaurant","retail"]).optional(),
+  industry:z.enum(["restaurant","retail","clinic"]).optional(),
   referralCode:referralCode.optional(),
   referralSeenAt:z.iso.datetime().optional(),
 });
