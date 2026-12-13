@@ -152,6 +152,55 @@ test("sales can archive and restore unmatched inquiries without changing referra
   await assert.rejects(setArchived(admin, direct.id, true), errorCode("22023"));
 });
 
+test("email alerts use the saved inquiry, release a failed attempt, and acknowledge only one send", async () => {
+  const { rows: [security] } = await db.query("select relrowsecurity from pg_class where oid=to_regclass('studio_private.inquiry_email_alerts')");
+  assert.equal(security.relrowsecurity, true);
+  await assert.rejects(as("anon", null, tx => tx.query("select * from studio_private.inquiry_email_alerts")), errorCode("42501"));
+  await assert.rejects(as("authenticated", sales, tx => tx.query("select * from studio_private.inquiry_email_alerts")), errorCode("42501"));
+  await assert.rejects(as("service", null, tx => tx.query("select * from studio_private.inquiry_email_alerts")), errorCode("42501"));
+  const { id: partnerId, code } = await partner("Email QA Partner");
+  const entry = inquiry({ industry: "clinic", referralCode: code, budget: "$5,000–$10,000" });
+  const reference = entry.reference;
+  const enqueue = fields => as("service", null, tx =>
+    tx.query("select studio_receive_inquiry_with_alert($1::jsonb)", [JSON.stringify(fields)]));
+  const operate = async (action, fields = {}, actor = "service") => {
+    const { rows } = await as(actor, actor === "service" ? null : sales, tx => tx.query(
+      "select studio_inquiry_alert($1::jsonb) as result", [JSON.stringify({ action, reference, ...fields })],
+    ));
+    return rows[0].result;
+  };
+  await assert.rejects(operate("claim", {}, "authenticated"), errorCode("42501"));
+  assert.equal((await operate("claim")).state, "unavailable");
+  await enqueue(entry);
+  await enqueue({ ...entry, description: "Do not overwrite the previously saved message." });
+  const pending = await operate("claim");
+  assert.equal(pending.state, "claimed");
+  assert.equal(pending.inquiry.description, entry.description);
+  assert.equal(pending.inquiry.industry, "clinic");
+  assert.equal(pending.inquiry.partner, "Email QA Partner");
+  assert.equal(pending.inquiry.attribution, "validated");
+  assert.ok(pending.inquiry.receivedAt);
+  assert.equal((await operate("claim")).state, "busy");
+  assert.equal((await operate("release", { lease: randomUUID() })).state, "stale");
+  assert.equal((await operate("release", { lease: pending.lease })).state, "released");
+  const retry = await operate("claim");
+  assert.equal(retry.state, "claimed");
+  assert.deepEqual(retry.inquiry, pending.inquiry);
+  assert.notEqual(retry.lease, pending.lease);
+  assert.equal((await operate("sent", { lease: retry.lease, providerId: "message-1" })).state, "sent");
+  assert.equal((await operate("claim")).state, "sent");
+  assert.equal((await db.query("select partner_id from referral_inquiries where id=$1", [reference])).rows[0].partner_id, partnerId);
+
+  const expired = inquiry();
+  await enqueue(expired);
+  await db.query("update studio_private.inquiry_email_alerts set first_attempt_at=now()-interval '24 hours' where inquiry_id=$1", [expired.reference]);
+  assert.equal((await operate("claim", { reference: expired.reference })).state, "expired");
+  const partnerInterest = inquiry({ industry: undefined, intent: "partner" });
+  await enqueue(partnerInterest);
+  assert.equal((await operate("claim", { reference: partnerInterest.reference })).state, "unavailable");
+  assert.ok((await db.query("select id from referral_inquiries where id=$1", [partnerInterest.reference])).rows.length);
+});
+
 test("trusted intake retains the demo and rejects duplicate, expired, and self-attribution", async () => {
   const { id, code } = await partner("Intake Partner", { phone: "416-555-0148" });
   const actual = inquiry({ referralCode: code, sourceRoute: "/not-trusted" });

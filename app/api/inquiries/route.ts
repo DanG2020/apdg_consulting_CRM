@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { localMode } from "../../../lib/config";
-import { referralCode, websiteInquiry } from "../../../lib/referrals";
+import { inquiryAlertCommand, referralCode, websiteInquiry, type InquiryServiceOperation } from "../../../lib/referrals";
 import { localInquiryService } from "../../../lib/store";
 
 export const runtime = "nodejs";
@@ -15,7 +15,7 @@ function authorized(request: Request) {
   return given.length === reference.length && timingSafeEqual(given, reference);
 }
 
-async function service<T>(operation: "studio_referral_code_active" | "studio_receive_inquiry", parameter: Record<string,unknown>) {
+async function service<T>(operation: InquiryServiceOperation, parameter: Record<string,unknown>) {
   if (localMode()==="qa") return localInquiryService<T>(operation, parameter);
   const address = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SECRET_KEY;
@@ -67,10 +67,27 @@ export async function POST(request: Request) {
   catch { return json({accepted:false},400); }
   if (!payload.success) return json({accepted:false},422);
   try {
-    await service("studio_receive_inquiry",{p_data:payload.data});
+    const operation = payload.data.notify && !payload.data.intent
+      ? "studio_receive_inquiry_with_alert" : "studio_receive_inquiry";
+    await service(operation,{p_data:payload.data});
     return json({accepted:true},202);
   } catch {
     console.error("Studio inquiry storage failed",{reference:payload.data.reference});
+    return json({accepted:false},503);
+  }
+}
+
+export async function PATCH(request: Request) {
+  if (!authorized(request)) return json({accepted:false},401);
+  if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()!=="application/json") return json({accepted:false},415);
+  let payload;
+  try { payload=inquiryAlertCommand.safeParse(await parseBody(request)); }
+  catch { return json({accepted:false},400); }
+  if (!payload.success) return json({accepted:false},422);
+  try {
+    return json(await service<object>("studio_inquiry_alert",{p_data:payload.data}));
+  } catch {
+    console.error("Studio inquiry alert update failed",{reference:payload.data.reference,action:payload.data.action});
     return json({accepted:false},503);
   }
 }

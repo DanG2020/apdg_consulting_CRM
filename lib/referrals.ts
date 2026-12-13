@@ -65,4 +65,14 @@ export const websiteInquiry = z.object({
   industry:z.enum(["restaurant","retail","clinic"]).optional(),
   referralCode:referralCode.optional(),
   referralSeenAt:z.iso.datetime().optional(),
+  notify:z.literal(true).optional(),
 });
+
+export type InquiryServiceOperation = "studio_referral_code_active" | "studio_receive_inquiry"
+  | "studio_receive_inquiry_with_alert" | "studio_inquiry_alert";
+
+export const inquiryAlertCommand = z.discriminatedUnion("action", [
+  z.object({ action:z.literal("claim"), reference:id }),
+  z.object({ action:z.literal("sent"), reference:id, lease:id, providerId:required(128) }),
+  z.object({ action:z.literal("release"), reference:id, lease:id }),
+]);

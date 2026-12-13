@@ -6,7 +6,7 @@ import type { Member, Snapshot } from "./model";
 import { localMode } from "./config";
 import type { HealthData, MonitorCheck, MonitorIncident } from "./monitoring";
 
-import type { ReferralSnapshot } from "./referrals";
+import type { InquiryServiceOperation, ReferralSnapshot } from "./referrals";
 
 type Table = "companies" | "contacts" | "leads" | "deals" | "activities" | "tasks" | "clients" | "projects" | "milestones" | "sites" | "saved_profiles";
 type Payload = Record<string, unknown>;
@@ -47,14 +47,14 @@ async function localDatabase(mode: NonNullable<ReturnType<typeof localMode>>) {
   return databases.get(mode)!;
 }
 
-export async function localInquiryService<T>(op: "studio_referral_code_active" | "studio_receive_inquiry", args: Record<string,unknown>) {
+export async function localInquiryService<T>(op: InquiryServiceOperation, args: Record<string,unknown>) {
   if (localMode()!=="qa") throw new Error("Local inquiry storage requires QA mode");
   const db = await localDatabase("qa");
   return db.transaction(async tx => {
     await tx.exec("set local role service_role");
     const result = op==="studio_referral_code_active"
       ? await tx.query<{data:T}>("select public.studio_referral_code_active($1) as data", [args.p_code])
-      : await tx.query<{data:T}>("select public.studio_receive_inquiry($1::jsonb) as data", [JSON.stringify(args.p_data)]);
+      : await tx.query<{data:T}>(`select public.${op}($1::jsonb) as data`, [JSON.stringify(args.p_data)]);
     return result.rows[0].data;
   });
 }

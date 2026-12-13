@@ -28,7 +28,7 @@ type Choices = [string,string][];
 type Inquiry = ReferralSnapshot["inquiries"][number];
 
 function InquiryRecord({ inquiry, partnerName, children }: { inquiry:Inquiry; partnerName?:string; children:ReactNode }) {
-  return <article className="contact-record">
+  return <article className="contact-record" id={`inquiry-${inquiry.id}`}>
     <div className="line-item">
       <div><strong>{inquiry.business||inquiry.person}</strong><small>{[inquiry.business ? inquiry.person : "",inquiry.email,dateLabel(inquiry.received_at)].filter(Boolean).join(" · ")}</small></div>
       <Badge tone={inquiry.referral_id?"green":"neutral"}>{inquiry.archived_at ? "Archived" : inquiry.referral_id ? "Introduction linked" : label(inquiry.attribution)}</Badge>
