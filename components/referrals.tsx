@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { type ReferralSnapshot } from "../lib/referrals";
 import { canSell, dateLabel, money, type Member, type Snapshot } from "../lib/model";
 import { Badge, Disclosure, Empty, External, Field, Form, options, PageTitle, Panel } from "./ui";
@@ -26,6 +27,32 @@ function label(value?: string | null) {
 type Choices = [string,string][];
 type Inquiry = ReferralSnapshot["inquiries"][number];
 
+function InquiryRecord({ inquiry, partnerName, children }: { inquiry:Inquiry; partnerName?:string; children:ReactNode }) {
+  return <article className="contact-record">
+    <div className="line-item">
+      <div><strong>{inquiry.business||inquiry.person}</strong><small>{[inquiry.business ? inquiry.person : "",inquiry.email,dateLabel(inquiry.received_at)].filter(Boolean).join(" · ")}</small></div>
+      <Badge tone={inquiry.referral_id?"green":"neutral"}>{inquiry.archived_at ? "Archived" : inquiry.referral_id ? "Introduction linked" : label(inquiry.attribution)}</Badge>
+    </div>
+    <dl className="facts">
+      {inquiry.intent==="partner"&&<><dt>Inquiry type</dt><dd>Partner interest</dd></>}
+      {inquiry.phone&&<><dt>Phone</dt><dd>{inquiry.phone}</dd></>}
+      {inquiry.industry&&<><dt>Demo</dt><dd>{label(inquiry.industry)}</dd></>}
+      {inquiry.source_route&&<><dt>Source</dt><dd>{inquiry.source_route}</dd></>}
+      {partnerName&&<><dt>Partner</dt><dd>{partnerName}</dd></>}
+      {inquiry.website&&<><dt>Business site</dt><dd><External url={inquiry.website}>{inquiry.website}</External></dd></>}
+      {inquiry.archived_at&&<><dt>Archived on</dt><dd>{dateLabel(inquiry.archived_at)}</dd></>}
+    </dl>
+    {inquiry.description&&<p className="note-block">{inquiry.description}</p>}
+    {children}
+  </article>;
+}
+
+function InquiryArchiveForm({ inquiry, restore = false }: { inquiry:Inquiry; restore?:boolean }) {
+  const action = restore ? "Restore inquiry" : "Archive inquiry";
+  return <Form command="referral" path={path} values={{op:restore ? "inquiry-restore" : "inquiry-archive",id:inquiry.id}}
+    compact label={action} accessibleLabel={action+" from "+(inquiry.business||inquiry.person)} />;
+}
+
 function RegisterForm({ partners, companies, deals, inquiry }: {
   partners: Choices; companies: Choices; deals?: Choices; inquiry?: Inquiry;
 }) {
@@ -50,7 +77,7 @@ function ReceiptForm({ id, op }: { id:string; op:"receipt"|"refund" }) {
 
 export function Referrals({ data, referrals: snapshot, member }: { data:Snapshot; referrals:ReferralSnapshot; member:Member }) {
   if (!canSell(member)) return <><PageTitle title="Referral Partners" /><Panel title="Private sales workspace"><Empty>Referral records are available to sales and administrators.</Empty></Panel></>;
-  const { partners, referrals, inquiries, events } = snapshot;
+  const { partners, referrals, inquiries, archived_inquiries: archivedInquiries, events } = snapshot;
   const isAdmin = member.role === "admin";
   const companyNames = new Map(data.companies.map(company=>[company.id,company.name]));
   const dealsById = new Map(data.deals.map(deal=>[deal.id,deal]));
@@ -125,20 +152,7 @@ export function Referrals({ data, referrals: snapshot, member }: { data:Snapshot
         {inquiries.length ? inquiries.map(inquiry=>{
           const partner=partners.find(item=>item.id===inquiry.partner_id);
           const canRegister=inquiry.attribution==="validated" && partner?.status==="active" && companyOptions.length>0;
-          return <article className="contact-record" key={inquiry.id}>
-            <div className="line-item">
-              <div><strong>{inquiry.business||inquiry.person}</strong><small>{[inquiry.business ? inquiry.person : "",inquiry.email,dateLabel(inquiry.received_at)].filter(Boolean).join(" · ")}</small></div>
-              <Badge tone={inquiry.referral_id?"green":"neutral"}>{inquiry.referral_id ? "Introduction linked" : label(inquiry.attribution)}</Badge>
-            </div>
-            <dl className="facts">
-              {inquiry.intent==="partner"&&<><dt>Inquiry type</dt><dd>Partner interest</dd></>}
-              {inquiry.phone&&<><dt>Phone</dt><dd>{inquiry.phone}</dd></>}
-              {inquiry.industry&&<><dt>Demo</dt><dd>{label(inquiry.industry)}</dd></>}
-              {inquiry.source_route&&<><dt>Source</dt><dd>{inquiry.source_route}</dd></>}
-              {partner&&<><dt>Partner</dt><dd>{partner.name}</dd></>}
-              {inquiry.website&&<><dt>Business site</dt><dd><External url={inquiry.website}>{inquiry.website}</External></dd></>}
-            </dl>
-            {inquiry.description&&<p className="note-block">{inquiry.description}</p>}
+          return <InquiryRecord key={inquiry.id} inquiry={inquiry} partnerName={partner?.name}>
             {inquiry.referral_id
               ? <a href={"#referral-"+inquiry.referral_id} className="text-link">Open linked introduction</a>
               : canRegister
@@ -150,10 +164,19 @@ export function Referrals({ data, referrals: snapshot, member }: { data:Snapshot
                   <Field name="company_id" label="Existing company" options={[["","Choose a company"],...companyOptions]} required />
                 </Form>
               </Disclosure>}
-              <Link className="text-link" href="/companies?new=1">Add a missing company</Link>
+              <div className="title-actions">
+                <Link className="text-link" href="/companies?new=1">Add a missing company</Link>
+                {archivedInquiries && !inquiry.referral_id && <InquiryArchiveForm inquiry={inquiry} />}
+              </div>
             </>}
-          </article>;
+          </InquiryRecord>;
         }) : <Empty>No website inquiries have been received here yet.</Empty>}
+        {archivedInquiries && archivedInquiries.length > 0 && <Disclosure title={`Archived inquiries (${archivedInquiries.length})`}>
+          {archivedInquiries.map(inquiry=><InquiryRecord key={inquiry.id} inquiry={inquiry}
+            partnerName={inquiry.partner_id ? partnerNames.get(inquiry.partner_id) : undefined}>
+            <InquiryArchiveForm inquiry={inquiry} restore />
+          </InquiryRecord>)}
+        </Disclosure>}
       </Panel>
     </div>
 

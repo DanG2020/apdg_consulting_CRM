@@ -102,6 +102,12 @@ export async function mutate(form: FormData) {
       }
       case "referral": {
         const {op,payload} = referralOperation(values);
+        if (op==="inquiry-archive" || op==="inquiry-restore") {
+          const archive = op==="inquiry-archive";
+          await store.rpc("studio_set_inquiry_archive",{p_id:payload.id,p_archive:archive});
+          saved = archive ? "Inquiry archived. You can restore it from Archived inquiries." : "Inquiry restored to Website inquiries.";
+          break;
+        }
         if ((op==="approve" || op==="paid") && member.role!=="admin") {
           throw new z.ZodError([{code:"custom",path:[],message:"Only a Studio administrator can approve or record payment."}]);
         }

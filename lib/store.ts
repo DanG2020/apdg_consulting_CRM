@@ -148,7 +148,7 @@ export function studioStore(userId: string, client?: SupabaseClient) {
       if (error) throw error;
       return data as Identity[];
     },
-    async rpc(name: "studio_create_lead" | "studio_convert_deal" | "studio_begin_monitor" | "studio_begin_robot_link" | "studio_update_incident", args: Payload): Promise<string> {
+    async rpc(name: "studio_create_lead" | "studio_convert_deal" | "studio_begin_monitor" | "studio_begin_robot_link" | "studio_update_incident" | "studio_set_inquiry_archive", args: Payload): Promise<string> {
       if (client) {
         const { data, error } = await client.rpc(name, args);
         if (error) throw error;

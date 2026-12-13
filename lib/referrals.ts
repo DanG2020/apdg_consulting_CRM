@@ -1,10 +1,17 @@
 import { z } from "zod";
 import { cents, id, optionalDate, optionalId, required, text, url } from "./validation";
 
+type WebsiteInquiryRecord = {
+  id:string; person:string; business:string; email:string; phone:string; website:string; description:string;
+  intent:string; industry:string; source_route:string; partner_id:string | null; attribution:string;
+  received_at:string; company_id:string | null; referral_id:string | null; archived_at?:string | null;
+};
+
 export type ReferralSnapshot = {
   partners: { id:string; name:string; email:string; phone:string; company:string; code:string; status:string; joined_on:string; notes:string }[];
   referrals: { id:string; partner_id:string; company_id:string; deal_id:string | null; lead_id:string | null; source:string; referred_at:string; attribution:string; status:string; notes:string; approved_cents:number; paid_cents:number; paid_on:string | null; eligible_cents:number; proposed_cents:number }[];
-  inquiries: { id:string; person:string; business:string; email:string; phone:string; website:string; description:string; intent:string; industry:string; source_route:string; partner_id:string | null; attribution:string; received_at:string; company_id:string | null; referral_id:string | null }[];
+  inquiries: WebsiteInquiryRecord[];
+  archived_inquiries?: (WebsiteInquiryRecord & { archived_at:string })[];
   events: { id:string; referral_id:string; kind:string; amount_cents:number; note:string; created_at:string; reference:string | null; actor_id:string }[];
 };
 
@@ -19,6 +26,8 @@ const operations = z.discriminatedUnion("op",[
   z.object({op:z.literal("partner-status"),id,status:z.enum(["active","paused","inactive"])}),
   z.object({op:z.literal("register"),partner_id:id,company_id:id,deal_id:optionalId,inquiry_id:optionalId,referred_on:optionalDate,notes:text(1600)}),
   z.object({op:z.literal("inquiry-link"),id,company_id:id}),
+  z.object({op:z.literal("inquiry-archive"),id}),
+  z.object({op:z.literal("inquiry-restore"),id}),
   z.object({op:z.literal("link"),id,deal_id:id}),
   z.object({op:z.literal("eligible"),id,note}),
   z.object({op:z.literal("reject"),id,note}),
@@ -29,7 +38,11 @@ const operations = z.discriminatedUnion("op",[
 ]);
 
 export function referralOperation(values: Record<string,unknown>) {
-  const {op, ...fields} = operations.parse(values);
+  const operation = operations.parse(values);
+  if (operation.op === "inquiry-archive" || operation.op === "inquiry-restore") {
+    return {op:operation.op,payload:{id:operation.id}};
+  }
+  const {op, ...fields} = operation;
   if ("amount" in fields) {
     const {amount,...paymentFields} = fields;
     return {op, payload:{...paymentFields,amount_cents:amount}};

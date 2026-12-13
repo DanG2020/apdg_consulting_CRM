@@ -77,9 +77,13 @@ async function deal(companyId) {
   ))).rows[0].id;
 }
 
-async function referral(companyId, actor = sales) {
+async function referralSnapshot(actor = sales) {
   const { rows } = await as("authenticated", actor, tx => tx.query("select studio_referrals() as snapshot"));
-  return rows[0].snapshot.referrals.find(row => row.company_id === companyId);
+  return rows[0].snapshot;
+}
+
+async function referral(companyId, actor = sales) {
+  return (await referralSnapshot(actor)).referrals.find(row => row.company_id === companyId);
 }
 
 test("referral reads and financial writes are separated by role", async () => {
@@ -101,6 +105,51 @@ test("referral reads and financial writes are separated by role", async () => {
   await command(sales, "partner-status", { id, status: "active" });
   assert.equal(await lookupCode(code), true);
   assert.equal(await lookupCode("invented-code"), false);
+});
+
+test("sales can archive and restore unmatched inquiries without changing referrals or commissions", async () => {
+  const { id: partnerId, code } = await partner("Archive QA Partner");
+  const direct = await receive(inquiry({ industry: undefined }));
+  const tracked = await receive(inquiry({ industry: "retail", referralCode: code }));
+  const companyId = await company("Archive QA Company");
+  const setArchived = (actor, id, archived) => as("authenticated", actor, tx =>
+    tx.query("select studio_set_inquiry_archive($1,$2)", [id, archived]));
+  const before = await referralSnapshot();
+  assert.ok(before.inquiries.some(row => row.id === direct.id));
+  assert.ok(before.inquiries.some(row => row.id === tracked.id));
+  await assert.rejects(setArchived(engineer, direct.id, true), errorCode("42501"));
+  await assert.rejects(setArchived(stranger, direct.id, true), errorCode("42501"));
+  await assert.rejects(as("anon", null, tx => tx.query("select studio_set_inquiry_archive($1,true)", [direct.id])), errorCode("42501"));
+
+  await setArchived(sales, direct.id, true);
+  await setArchived(admin, tracked.id, true);
+  const archived = await referralSnapshot();
+  assert.equal(archived.inquiries.length, before.inquiries.length - 2);
+  assert.ok(!archived.inquiries.some(row => [direct.id, tracked.id].includes(row.id)));
+  assert.ok(archived.archived_inquiries.find(row => row.id === direct.id)?.archived_at);
+  const saved = archived.archived_inquiries.find(row => row.id === tracked.id);
+  assert.ok(saved.archived_at);
+  assert.equal(saved.industry, "retail");
+  assert.equal(saved.partner_id, partnerId);
+  assert.equal(saved.attribution, "validated");
+  assert.equal(saved.company_id, null);
+  assert.equal(saved.referral_id, null);
+  await setArchived(sales, tracked.id, true);
+  assert.equal((await referralSnapshot()).archived_inquiries.find(row => row.id === tracked.id).archived_at, saved.archived_at);
+
+  await assert.rejects(command(sales, "inquiry-link", { id: direct.id, company_id: companyId }), errorCode("23514"));
+  await assert.rejects(command(sales, "register", { inquiry_id: tracked.id, company_id: companyId, partner_id: partnerId }), errorCode("23514"));
+  const stillArchived = await referralSnapshot();
+  assert.deepEqual(stillArchived.referrals, before.referrals);
+  assert.deepEqual(stillArchived.events, before.events);
+
+  await setArchived(sales, direct.id, false);
+  await setArchived(sales, tracked.id, false);
+  const restored = await referralSnapshot();
+  assert.deepEqual(restored.inquiries, before.inquiries);
+  assert.deepEqual(restored.archived_inquiries, before.archived_inquiries);
+  await command(sales, "inquiry-link", { id: direct.id, company_id: companyId });
+  await assert.rejects(setArchived(admin, direct.id, true), errorCode("22023"));
 });
 
 test("trusted intake retains the demo and rejects duplicate, expired, and self-attribution", async () => {

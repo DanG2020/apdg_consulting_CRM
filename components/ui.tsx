@@ -28,10 +28,10 @@ export function StageBadge({ stage }: { stage: keyof typeof stages }) {
 export function TextLink({ href, children }: { href: string; children: ReactNode }) {
   return <Link className="text-link" href={href}>{children}<ArrowRight size={14} aria-hidden="true" /></Link>;
 }
-export function Form({ command, path, values, children, label = "Save", compact = false }: { command: string; path: string; values?: Record<string,string | null | undefined>; children?: ReactNode; label?: string; compact?: boolean }) {
+export function Form({ command, path, values, children, label = "Save", accessibleLabel, compact = false }: { command: string; path: string; values?: Record<string,string | null | undefined>; children?: ReactNode; label?: string; accessibleLabel?: string; compact?: boolean }) {
   return <form action={mutate} className={compact ? "inline-form" : "form-grid"}><input type="hidden" name="command" value={command} /><input type="hidden" name="return_to" value={path} />
     {Object.entries(values ?? {}).map(([name,value]) => <input type="hidden" name={name} value={value ?? ""} key={name} />)}
-    {children}<div className={compact ? undefined : "form-submit"}><button type="submit" className={compact ? "button subtle small" : "button primary"}>{label}</button></div>
+    {children}<div className={compact ? undefined : "form-submit"}><button type="submit" className={compact ? "button subtle small" : "button primary"} aria-label={accessibleLabel}>{label}</button></div>
   </form>;
 }
 export function Disclosure({ title, children, add = false, open, id }: { title: string; children: ReactNode; add?: boolean; open?: boolean; id?: string }) {
