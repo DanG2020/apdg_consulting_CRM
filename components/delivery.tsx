@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { changePassword } from "../app/actions";
-import { canSell, canWrite, dateLabel, money, ownerName, projectStages, roles, today, type Client, type Member, type Project, type Snapshot } from "../lib/model";
+import { canSell, canWrite, dateLabel, money, ownerName, projectStages, roles, today, type Client, type DealHandoff, type Member, type Project, type Snapshot } from "../lib/model";
 import { ActivityForm, ClientForm, MilestoneEditor, ProjectForm, SiteForm, TaskForm } from "./forms";
 import { Activities } from "./sales";
+import { HandoffChecklist } from "./handoff";
 import { Badge, Disclosure, Empty, External, Form, PageTitle, Panel, param, TextLink, type Search } from "./ui";
 
 export function Tasks({ data, member, search }: { data:Snapshot; member:Member; search:Search }) {
@@ -35,7 +36,7 @@ export function Clients({ data }: { data:Snapshot }) {
     </Panel>
   </>;
 }
-export function ClientRecord({ data, member, client }: { data:Snapshot; member:Member; client:Client }) {
+export function ClientRecord({ data, member, client, handoffs }: { data:Snapshot; member:Member; client:Client; handoffs:DealHandoff[] | null }) {
   const company = data.companies.find(item => item.id === client.company_id)!;
   const path = `/clients/${client.id}`;
   const projects = data.projects.filter(item => item.client_id === client.id);
@@ -50,7 +51,11 @@ export function ClientRecord({ data, member, client }: { data:Snapshot; member:M
         {canSell(member) && <Disclosure title="Edit client details"><ClientForm path={path} data={data} client={client} /></Disclosure>}
       </Panel>
       <Panel title="Projects">
-        {projects.map(project => <div className="line-item" key={project.id}><Link href={`/projects/${project.id}`}>{project.name}</Link><Badge tone="blue">{projectStages[project.stage]}</Badge></div>)}
+        {projects.map(project => <div className="line-item" key={project.id}>
+          <div className="line-copy"><Link href={`/projects/${project.id}`}><strong>{project.name}</strong></Link><small>{ownerName(data.members,project.owner_id)}</small></div>
+          {handoffs?.some(handoff => handoff.project_id === project.id) && <TextLink href={`/projects/${project.id}#delivery-handoff`}>Handoff</TextLink>}
+          <Badge tone="blue">{projectStages[project.stage]}</Badge>
+        </div>)}
         {!projects.length && <Empty>No projects linked.</Empty>}
         {canWrite(member) && <Disclosure title="Create project" add><ProjectForm path={path} data={data} clientId={client.id}/></Disclosure>}
       </Panel>
@@ -71,18 +76,21 @@ export function Projects({ data, member }: { data:Snapshot; member:Member }) {
           <td><Badge tone="blue">{projectStages[project.stage]}</Badge></td><td>{ownerName(data.members,project.owner_id)}</td><td>{dateLabel(project.due_on)}</td></tr>)}</tbody></table></div> : <Empty>No projects yet.</Empty>}
     </Panel></>;
 }
-export function ProjectRecord({ data, member, project }: { data:Snapshot; member:Member; project:Project }) {
+export function ProjectRecord({ data, member, project, handoffs }: { data:Snapshot; member:Member; project:Project; handoffs:DealHandoff[] | null }) {
   const client = data.clients.find(item => item.id === project.client_id)!;
   const path = `/projects/${project.id}`;
+  const handoff = handoffs?.find(item => item.project_id === project.id);
+  const deal = data.deals.find(item => item.id === handoff?.deal_id);
   return <><PageTitle title={project.name} copy={data.companies.find(item => item.id === client.company_id)?.name} back={["/projects","Projects"]}><Badge tone="blue">{projectStages[project.stage]}</Badge></PageTitle>
     <div className="split"><Panel title="Project scope" action={<TextLink href={`/clients/${client.id}`}>Client account</TextLink>}>
-      <dl className="facts"><dt>Owner</dt><dd>{ownerName(data.members,project.owner_id)}</dd><dt>Due date</dt><dd>{dateLabel(project.due_on)}</dd>
+      <dl className="facts"><dt>Owner</dt><dd>{ownerName(data.members,project.owner_id)}</dd><dt>{handoff ? "Target launch" : "Due date"}</dt><dd>{dateLabel(project.due_on)}</dd>
         {project.document_url && <><dt>Documents</dt><dd><External url={project.document_url}>Project link</External></dd></>}</dl>
       <p className="note-block">{project.description || project.scope || "No scope recorded."}</p>
       {project.scope && project.description && <p className="note-block">{project.scope}</p>}
       {project.communication_notes && <p className="note-block">{project.communication_notes}</p>}
       {canWrite(member) && <Disclosure title="Edit project"><ProjectForm path={path} data={data} clientId={client.id} project={project} /></Disclosure>}
     </Panel>
+    {handoff && deal && <HandoffChecklist handoff={handoff} project={project} client={client} deal={deal} data={data} member={member} path={path} />}
     <Panel title="Milestones"><MilestoneEditor data={data} project={project} path={path} writable={canWrite(member)} /></Panel>
     <Panel title="Project tasks and activity">
       {data.tasks.filter(task => task.project_id === project.id).map(task => <div className="line-item" key={task.id}><Link href="/tasks">{task.title}</Link><Badge>{task.completed ? "Complete" : dateLabel(task.due_on)}</Badge></div>)}

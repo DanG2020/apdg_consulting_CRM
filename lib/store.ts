@@ -2,7 +2,7 @@ import { readFile, mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Member, Snapshot } from "./model";
+import type { DealHandoff, Member, Snapshot } from "./model";
 import { localMode } from "./config";
 import type { HealthData, MonitorCheck, MonitorIncident } from "./monitoring";
 
@@ -97,6 +97,16 @@ export function studioStore(userId: string, client?: SupabaseClient) {
       if (error) throw error;
       return data as SalesInbox;
     },
+    async handoffs(): Promise<DealHandoff[] | null> {
+      if (!client) {
+        const rows = await query<{data:DealHandoff}>("select to_jsonb(h) as data from public.deal_handoffs h order by created_at desc");
+        return rows.map(row => row.data);
+      }
+      const { data, error } = await client.from("deal_handoffs").select("*").order("created_at", { ascending:false });
+      if (error?.code === "PGRST205" || error?.code === "42P01") return null;
+      if (error) throw error;
+      return data as DealHandoff[];
+    },
     async referralCommand(op: string, fields: Payload) {
       if (!client) {
         await query("select public.studio_referral_command($1,$2::jsonb)",[op,JSON.stringify(fields)]);
@@ -155,7 +165,7 @@ export function studioStore(userId: string, client?: SupabaseClient) {
       if (error) throw error;
       return data as Identity[];
     },
-    async rpc(name: "studio_add_opportunity" | "studio_triage_inquiry" | "studio_finish_follow_up" | "studio_convert_deal" | "studio_begin_monitor" | "studio_begin_robot_link" | "studio_update_incident" | "studio_set_inquiry_archive", args: Payload): Promise<string> {
+    async rpc(name: "studio_add_opportunity" | "studio_triage_inquiry" | "studio_finish_follow_up" | "studio_convert_deal" | "studio_start_handoff" | "studio_update_handoff" | "studio_begin_monitor" | "studio_begin_robot_link" | "studio_update_incident" | "studio_set_inquiry_archive", args: Payload): Promise<string> {
       if (client) {
         const { data, error } = await client.rpc(name, args);
         if (error) throw error;

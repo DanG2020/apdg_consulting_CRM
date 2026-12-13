@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { Bell, CalendarDays, CircleDollarSign, ClipboardCheck, FolderKanban, Globe2, Plus } from "lucide-react";
-import { canSell, dateLabel, money, ownerName, projectStages, stages, today, type Member, type Snapshot } from "../lib/model";
+import { canSell, dateLabel, money, ownerName, projectStages, stages, today, type DealHandoff, type Member, type Snapshot } from "../lib/model";
 import type { HealthData } from "../lib/monitoring";
 import type { SalesInbox } from "../lib/referrals";
 import { Badge, Disclosure, Empty, Field, Form, PageTitle, Panel, TextLink, owners } from "./ui";
 
-export function Overview({ data, member, writable, health, inbox }: { data: Snapshot; member: Member; writable: boolean; health: HealthData; inbox: SalesInbox | null }) {
+export function Overview({ data, member, writable, health, inbox, handoffs }: { data: Snapshot; member: Member; writable: boolean; health: HealthData; inbox: SalesInbox | null; handoffs:DealHandoff[] | null }) {
   const day = today();
   const renewalWindow = new Date(day + "T00:00:00Z");
   renewalWindow.setUTCDate(renewalWindow.getUTCDate() + 30);
@@ -25,6 +25,15 @@ export function Overview({ data, member, writable, health, inbox }: { data: Snap
   const staff = data.members.filter(item => item.role !== "viewer");
   const assignees = owners(staff).slice(1);
   const unassignedInquiries = inbox?.pending_count ?? 0;
+  const assignedHandoffs = (handoffs ?? []).flatMap(handoff => {
+    const project = data.projects.find(item => item.id === handoff.project_id);
+    if (!project || project.owner_id !== member.user_id) return [];
+    if (!project.scope.trim()) return [{ project, next:"Scope to record" }];
+    if (!handoff.approved_on) return [{ project, next:"Awaiting client approval" }];
+    if (!handoff.launched_on) return [{ project, next:project.due_on ? `Target launch · ${dateLabel(project.due_on)}` : "Target launch to confirm" }];
+    const client = data.clients.find(item => item.id === handoff.client_id);
+    return !handoff.renewal_not_required && !client?.renewal_on ? [{ project, next:"Renewal to confirm" }] : [];
+  });
   const live = data.projects.filter(project => !["launched","support"].includes(project.stage));
   const cards = [
     { label:"Open pipeline (CAD)", value:money(open.reduce((total,row) => total + row.value_cents,0)), note:`${open.length} active opportunities`, Icon:CircleDollarSign, href:"/deals" },
@@ -44,6 +53,12 @@ export function Overview({ data, member, writable, health, inbox }: { data: Snap
           <div className="line-copy"><strong>{unassignedInquiries} website {unassignedInquiries === 1 ? "inquiry" : "inquiries"}</strong><small>Waiting for a follow-up assignment</small></div>
           <TextLink href="/inbox">Review Inbox</TextLink>
         </div>}
+        {assignedHandoffs.slice(0,3).map(({project,next}) => <div className="line-item" key={project.id}>
+          <div className="row-icon"><FolderKanban size={16} aria-hidden="true" /></div>
+          <div className="line-copy"><strong>{project.name}</strong><small>{next}</small></div>
+          <TextLink href={`/projects/${project.id}#delivery-handoff`}>Review handoff</TextLink>
+        </div>)}
+        {assignedHandoffs.length > 3 && <TextLink href="/projects">All delivery projects</TextLink>}
         {queue.slice(0,6).map(({id,date,task,deal}) => {
           const companyId = task?.company_id ?? deal?.company_id;
           const company = data.companies.find(item => item.id === companyId);
@@ -77,7 +92,7 @@ export function Overview({ data, member, writable, health, inbox }: { data: Snap
           <TextLink href={`/clients/${client.id}`}>Open client</TextLink>
         </div>)}
         {renewals.length > 3 && <TextLink href="/clients">View all clients</TextLink>}
-        {!unassignedInquiries && !queue.length && !renewals.length && <Empty>No follow-ups or upcoming renewals need your attention.</Empty>}
+        {!unassignedInquiries && !assignedHandoffs.length && !queue.length && !renewals.length && <Empty>No follow-ups or upcoming renewals need your attention.</Empty>}
       </Panel>
     </div>
     {!data.companies.length && <div className="workspace-onboarding"><div><h2>Start with your first prospect</h2>

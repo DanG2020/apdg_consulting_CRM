@@ -8,7 +8,7 @@ import { currentSession, demoCookie, requireSession } from "../lib/access";
 import { demoEnabled } from "../lib/config";
 import { findDemoTeammate } from "../lib/demo-teammates";
 import { supabase } from "../lib/supabase";
-import { canSell, canWrite, criteriaKeys, projectStages, stages } from "../lib/model";
+import { canSell, canWrite, criteriaKeys, projectStages, stages, today } from "../lib/model";
 import { importPreview, maxCsvBytes, maxImportRows } from "../lib/import";
 import { cents, coordinates, dbMessage, id, optionalDate, optionalId, required, text, url } from "../lib/validation";
 
@@ -79,7 +79,7 @@ export async function mutate(form: FormData) {
   const returnTo = safePath(form.get("return_to"));
   const command = form.get("command");
   const values = Object.fromEntries(form);
-  const salesCommands = ["referral","inquiry-triage","company","prospect-review","contact","lead","qualification","deal","convert","client"];
+  const salesCommands = ["referral","inquiry-triage","company","prospect-review","contact","lead","qualification","deal","convert","client","handoff-create","handoff-link","handoff-update"];
   if (!canWrite(member) || (typeof command === "string" && salesCommands.includes(command) && !canSell(member))) {
     redirect(notify(returnTo,"error","Your role cannot make this change."));
   }
@@ -176,6 +176,38 @@ export async function mutate(form: FormData) {
         const client = await store.rpc("studio_convert_deal", { p_deal: id.parse(values.id) });
         destination = `/clients/${client}`;
         saved = "Won deal linked to the client.";
+        break;
+      }
+      case "handoff-create":
+      case "handoff-link": {
+        const deal = id.parse(values.deal_id);
+        const project = command === "handoff-link" ? id.parse(values.project_id) : null;
+        const start = project ? null : z.object({
+          scope:required(6000), owner_id:id, target_on:optionalDate,
+        }).parse(values);
+        const delivery = await store.rpc("studio_start_handoff", {
+          p_deal:deal, p_project:project, p_scope:start?.scope ?? "", p_owner:start?.owner_id ?? null,
+          p_target_on:start?.target_on ?? null,
+        });
+        destination = `/projects/${delivery}`;
+        saved = "Delivery handoff saved and available on the assigned project.";
+        break;
+      }
+      case "handoff-update": {
+        const entry = z.object({
+          id, revision:z.coerce.number().int().positive(),
+          approved_on:optionalDate, approval_reference:text(500), launched_on:optionalDate,
+          renewal_mode:z.enum(["account","none"]), renewal_on:optionalDate,
+        })
+          .refine(row => Boolean(row.approved_on) === Boolean(row.approval_reference), "Enter both the approval date and reference.")
+          .refine(row => !row.launched_on || (row.approved_on && row.approved_on <= row.launched_on), "Record client approval on or before launch.")
+          .refine(row => [row.approved_on,row.launched_on].every(date => !date || date <= today()), "Approval and actual launch dates cannot be in the future.")
+          .refine(row => row.renewal_mode === "account" || !row.renewal_on, "Choose account renewal to save a renewal date.").parse(values);
+        await store.rpc("studio_update_handoff", {
+          p_id:entry.id, p_revision:entry.revision, p_approved_on:entry.approved_on, p_approval_reference:entry.approval_reference,
+          p_launched_on:entry.launched_on, p_renewal_not_required:entry.renewal_mode === "none", p_renewal_on:entry.renewal_on,
+        });
+        saved = "Delivery checklist updated.";
         break;
       }
       case "activity": {

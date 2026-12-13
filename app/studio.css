@@ -88,6 +88,8 @@ svg { flex-shrink: 0; }
 .inbox-inquiry .disclosure, .today-task .disclosure { margin-block: 0 .7rem; }
 .inbox-secondary { margin-top: .8rem; }
 .today-task .line-item { align-items: center; }
+.handoff-steps { list-style: none; padding: 0; }
+.handoff-reference { margin-block: .65rem; font-size: .9rem; overflow-wrap: anywhere; }
 .split { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .panel { min-width: 0; padding: 1rem 1.08rem; background: white; border: 1px solid var(--line); border-radius: .64rem; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: .42rem .7rem; flex-wrap: wrap; margin-bottom: .6rem; }

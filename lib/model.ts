@@ -52,6 +52,10 @@ export type Project = Row & Owned & {
   client_id: string; name: string; description: string; scope: string; stage: ProjectStage;
   due_on: string | null; document_url: string; communication_notes: string;
 };
+export type DealHandoff = Row & {
+  deal_id:string; client_id:string; project_id:string; approved_on:string | null; approval_reference:string;
+  launched_on:string | null; renewal_not_required:boolean; revision:number; created_by:string;
+};
 export type Milestone = Row & { project_id: string; title: string; due_on: string | null; completed: boolean };
 export type Site = Row & {
   client_id: string; project_id: string | null; name: string; url: string; hosting: string; tech_stack: string;

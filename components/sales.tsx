@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { CalendarDays, Download, ListChecks, Plus, Search as SearchIcon, ShieldCheck, Target } from "lucide-react";
-import { canSell, canWrite, criteriaKeys, dateLabel, filterLeads, isPrimeResearch, money, ownerName, scoreLead, stages, today, type Company, type Criteria, type Deal, type Member, type Snapshot } from "../lib/model";
+import { canSell, canWrite, criteriaKeys, dateLabel, filterLeads, isPrimeResearch, money, ownerName, scoreLead, stages, today, type Company, type Criteria, type Deal, type DealHandoff, type Member, type Snapshot } from "../lib/model";
 import { CsvUpload } from "./csv-upload";
 import { ActivityForm, CompanyForm, ContactForm, DealForm, LeadForm, ProspectReviewForm, QualificationForm, TaskForm, verificationLabels } from "./forms";
+import { HandoffChecklist, StartHandoff } from "./handoff";
 import { Badge, Disclosure, Empty, External, Field, Form, options, owners, PageTitle, Panel, param, StageBadge, TextLink, type Search } from "./ui";
 
 export function Activities({ data, companyId, contactId }: { data:Snapshot; companyId:string; contactId?:string }) {
@@ -209,12 +210,15 @@ export function Deals({ data, search }: { data:Snapshot; search:Search }) {
   </>;
 }
 
-export function DealRecord({ data, member, deal }: { data:Snapshot; member:Member; deal:Deal }) {
+export function DealRecord({ data, member, deal, handoffs }: { data:Snapshot; member:Member; deal:Deal; handoffs:DealHandoff[] | null }) {
   const path = `/deals/${deal.id}`;
   const company = data.companies.find(row => row.id === deal.company_id)!;
   const lead = data.leads.find(row => row.id === deal.lead_id);
   const history = data.audit.filter(row => row.entity === "deals" && row.entity_id === deal.id);
   const score = lead ? scoreLead(lead,company) : null;
+  const handoff = handoffs?.find(item => item.deal_id === deal.id);
+  const project = data.projects.find(item => item.id === handoff?.project_id);
+  const client = data.clients.find(item => item.id === handoff?.client_id);
   return <><PageTitle title={deal.title} copy={company.name} back={["/deals","Deals"]}><StageBadge stage={deal.stage} /></PageTitle>
     <div className="split">
       <Panel title="Opportunity" action={<TextLink href={`/companies/${company.id}`}>Company profile</TextLink>}>
@@ -225,6 +229,9 @@ export function DealRecord({ data, member, deal }: { data:Snapshot; member:Membe
         {deal.client_id ? <TextLink href={`/clients/${deal.client_id}`}>Open client account</TextLink>
           : deal.stage === "won" && canSell(member) && <Form command="convert" path={path} values={{id:deal.id}} label="Convert to client" compact />}
       </Panel>
+      {handoff && project && client
+        ? <HandoffChecklist handoff={handoff} project={project} client={client} deal={deal} data={data} member={member} path={path} />
+        : deal.stage === "won" && canSell(member) && <StartHandoff deal={deal} data={data} available={handoffs} />}
       {lead && <Panel title="Lead qualification" desc="Scores reflect what you’ve documented. Check the evidence before treating an assumption as fact.">
         <p className="score">{score?.total ?? 0}<span>/100</span></p>
         <ul className="score-factors">{score?.factors.map(item => <li key={item.label}><span>{item.label}</span><strong>+{item.value}</strong></li>)}</ul>

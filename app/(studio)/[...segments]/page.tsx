@@ -12,9 +12,13 @@ import { activeMonitorProvider, pilotConfigured } from "../../../lib/provider-se
 
 export default async function StudioRoute({ params,searchParams }: { params:Promise<{segments:string[]}>; searchParams:Promise<Search> }) {
   const { store,member,demo } = await requireSession();
-  const [{ segments },search,data] = await Promise.all([params,searchParams,store.snapshot()]);
+  const [{ segments },search] = await Promise.all([params,searchParams]);
   if (segments.length > 2) notFound();
   const [area,id] = segments;
+  const [data,handoffs] = await Promise.all([
+    store.snapshot(),
+    area === "overview" || (id && ["deals","clients","projects"].includes(area)) ? store.handoffs() : null,
+  ]);
   const now = new Date().getTime();
   const provider = activeMonitorProvider();
   const configured = !demo && pilotConfigured(provider);
@@ -25,13 +29,13 @@ export default async function StudioRoute({ params,searchParams }: { params:Prom
       if (company) content = <CompanyRecord data={data} member={member} company={company} />;
     } else if (area === "deals") {
       const deal = data.deals.find(row => row.id === id);
-      if (deal) content = <DealRecord data={data} member={member} deal={deal} />;
+      if (deal) content = <DealRecord data={data} member={member} deal={deal} handoffs={handoffs} />;
     } else if (area === "clients") {
       const client = data.clients.find(row => row.id === id);
-      if (client) content = <ClientRecord data={data} member={member} client={client} />;
+      if (client) content = <ClientRecord data={data} member={member} client={client} handoffs={handoffs} />;
     } else if (area === "projects") {
       const project = data.projects.find(row => row.id === id);
-      if (project) content = <ProjectRecord data={data} member={member} project={project} />;
+      if (project) content = <ProjectRecord data={data} member={member} project={project} handoffs={handoffs} />;
     } else if (area === "sites") {
       const site = data.sites.find(row => row.id === id);
       if (site) content = <SiteHealthRecord data={data} member={member} site={site} health={await store.health()} now={now} configured={configured} provider={provider} />;
@@ -53,7 +57,7 @@ export default async function StudioRoute({ params,searchParams }: { params:Prom
       }
       case "overview": {
         const [health,inbox] = await Promise.all([store.health(), canSell(member) ? store.salesInbox() : null]);
-        content = <Overview data={data} member={member} writable={canWrite(member)} health={health} inbox={inbox} />;
+        content = <Overview data={data} member={member} writable={canWrite(member)} health={health} inbox={inbox} handoffs={handoffs} />;
         break;
       }
       case "companies": content = <Companies data={data} member={member} search={search} />; break;

@@ -5,6 +5,7 @@ import { PGlite } from "@electric-sql/pglite";
 
 let db;
 const sales = "11111111-1111-4111-8111-111111111111";
+const deliveryOwner = "22222222-2222-4222-8222-222222222222";
 const engineer = "33333333-3333-4333-8333-333333333333";
 const viewer = "44444444-4444-4444-8444-444444444444";
 const stranger = "55555555-5555-4555-8555-555555555555";
@@ -71,6 +72,75 @@ test("won conversion rejects open deals, keeps history, and can retry safely",as
   assert.equal((await convert()).rows[0].id,(await convert()).rows[0].id);
   const count = await db.query("select count(*)::int as count from audit_events where entity_id=$1 and new_stage='won'",[deal]);
   assert.equal(count.rows[0].count,1);
+});
+test("won handoff assigns delivery without replacing the sales owner and tracks approval, launch and renewal", async () => {
+  const {rows:[company]} = await db.query("insert into companies(name) values('APDG QA - Delivery handoff') returning id");
+  const {rows:[deal]} = await db.query(
+    "insert into deals(company_id,title,owner_id,stage,next_action) values($1,'APDG QA - Website', $2,'discovered','Fictional test') returning id",
+    [company.id,sales],
+  );
+  const start = (actor, dealId, projectId = null, owner = deliveryOwner) => as("authenticated",actor,async tx =>
+    (await tx.query("select studio_start_handoff($1,$2,$3,$4,$5) as id", [
+      dealId,projectId,"Build the fictional site; exclude online payments.",owner,"2020-06-12",
+    ])).rows[0].id);
+
+  await assert.rejects(start(sales,deal.id),code("22023"));
+  await as("authenticated",sales,tx => tx.query("update deals set stage='won' where id=$1",[deal.id]));
+  await assert.rejects(start(engineer,deal.id),code("42501"));
+  await assert.rejects(start(sales,deal.id,null,viewer),code("22023"));
+  assert.equal((await db.query("select count(*)::int as count from clients where company_id=$1",[company.id])).rows[0].count,0);
+
+  const project = await start(sales,deal.id);
+  assert.equal(await start(sales,deal.id),project);
+  const read = (actor,id) => as("authenticated",actor,async tx =>
+    (await tx.query("select * from deal_handoffs where deal_id=$1",[id])).rows[0]);
+  const handoff = await read(deliveryOwner,deal.id);
+  assert.equal(handoff.project_id,project);
+  assert.equal(handoff.created_by,sales);
+  assert.equal(await read(stranger,deal.id),undefined);
+  const {rows:[assigned]} = await db.query(`
+    select p.scope,p.owner_id,c.owner_id as account_owner,c.renewal_on,p.due_on::text
+    from projects p join clients c on c.id=p.client_id where p.id=$1
+  `,[project]);
+  assert.deepEqual(assigned,{
+    scope:"Build the fictional site; exclude online payments.", owner_id:deliveryOwner,
+    account_owner:sales, renewal_on:null, due_on:"2020-06-12",
+  });
+
+  const update = (actor,id,revision,approval,reference,launch,optOut,renewal) => as("authenticated",actor,tx =>
+    tx.query("select studio_update_handoff($1,$2,$3,$4,$5,$6,$7)",[id,revision,approval,reference,launch,optOut,renewal]));
+  await assert.rejects(update(engineer,handoff.id,1,"2020-06-10","QA email",null,false,null),code("42501"));
+  await assert.rejects(update(deliveryOwner,handoff.id,1,null,"","2020-06-12",false,null),code("23514"));
+  await assert.rejects(update(deliveryOwner,handoff.id,1,"2020-06-10","",null,false,null),code("23514"));
+  await update(deliveryOwner,handoff.id,1,"2020-06-10","QA signed proposal","2020-06-12",false,"2021-06-12");
+  await assert.rejects(update(sales,handoff.id,1,null,"",null,true,null),code("40001"));
+  const {rows:[record]} = await db.query(`
+    select h.approved_on::text,h.approval_reference,h.launched_on::text,p.stage,c.renewal_on::text
+    from deal_handoffs h join projects p on p.id=h.project_id join clients c on c.id=h.client_id where h.id=$1
+  `,[handoff.id]);
+  assert.deepEqual(record,{
+    approved_on:"2020-06-10", approval_reference:"QA signed proposal",
+    launched_on:"2020-06-12", stage:"launched", renewal_on:"2021-06-12",
+  });
+
+  const {rows:[repeat]} = await db.query(
+    "insert into deals(company_id,title,owner_id,stage,next_action) values($1,'APDG QA - Repeat project', $2,'won','Fictional test') returning id",
+    [company.id,sales],
+  );
+  await assert.rejects(start(sales,repeat.id,project),code("23505"));
+  const {rows:[existing]} = await db.query(
+    "insert into projects(client_id,name,owner_id,scope) values($1,'APDG QA - Existing delivery',$2,'Keep original scope') returning id",
+    [handoff.client_id,deliveryOwner],
+  );
+  assert.equal(await start(sales,repeat.id,existing.id),existing.id);
+  const repeatHandoff = await read(sales,repeat.id);
+  await update(sales,repeatHandoff.id,1,null,"",null,true,null);
+  const {rows:[counts]} = await db.query(`
+    select count(*)::int as projects,c.renewal_on::text from projects p
+    join clients c on c.id=p.client_id where c.id=$1 group by c.id
+  `,[handoff.client_id]);
+  assert.deepEqual(counts,{ projects:2, renewal_on:"2021-06-12" });
+  assert.equal((await read(sales,repeat.id)).renewal_not_required,true);
 });
 test("prospect profiles are private and import batches are rate limited in SQL",async () => {
   await as("authenticated",sales,tx => tx.query("insert into saved_profiles(name,criteria) values ('Private test','{}')"));
