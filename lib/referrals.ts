@@ -5,7 +5,11 @@ type WebsiteInquiryRecord = {
   id:string; person:string; business:string; email:string; phone:string; website:string; description:string;
   intent:string; industry:string; source_route:string; partner_id:string | null; attribution:string;
   received_at:string; company_id:string | null; referral_id:string | null; archived_at?:string | null;
+  service:string; budget:string; start_date:string | null;
 };
+
+type InboxInquiry = WebsiteInquiryRecord & { partner_name:string | null; triage_task_id:string | null };
+export type SalesInbox = { pending_count:number; pending:InboxInquiry[]; recent:InboxInquiry[] };
 
 export type ReferralSnapshot = {
   partners: { id:string; name:string; email:string; phone:string; company:string; code:string; status:string; joined_on:string; notes:string }[];
@@ -63,6 +67,7 @@ export const websiteInquiry = z.object({
   startDate:z.iso.date().optional(),
   intent:z.literal("partner").optional(),
   industry:z.enum(["restaurant","retail","clinic"]).optional(),
+  sourceRoute:z.string().optional().transform(route => route === "/pricing" ? route : undefined),
   referralCode:referralCode.optional(),
   referralSeenAt:z.iso.datetime().optional(),
   notify:z.literal(true).optional(),

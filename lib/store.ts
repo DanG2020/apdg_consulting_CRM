@@ -6,7 +6,7 @@ import type { Member, Snapshot } from "./model";
 import { localMode } from "./config";
 import type { HealthData, MonitorCheck, MonitorIncident } from "./monitoring";
 
-import type { InquiryServiceOperation, ReferralSnapshot } from "./referrals";
+import type { InquiryServiceOperation, ReferralSnapshot, SalesInbox } from "./referrals";
 
 type Table = "companies" | "contacts" | "leads" | "deals" | "activities" | "tasks" | "clients" | "projects" | "milestones" | "sites" | "saved_profiles";
 type Payload = Record<string, unknown>;
@@ -90,6 +90,13 @@ export function studioStore(userId: string, client?: SupabaseClient) {
       if (error) throw error;
       return data as ReferralSnapshot;
     },
+    async salesInbox(): Promise<SalesInbox | null> {
+      if (!client) return (await query<{data:SalesInbox}>("select public.studio_sales_inbox() as data"))[0].data;
+      const {data,error} = await client.rpc("studio_sales_inbox");
+      if (error?.code === "PGRST202" || error?.code === "42883") return null;
+      if (error) throw error;
+      return data as SalesInbox;
+    },
     async referralCommand(op: string, fields: Payload) {
       if (!client) {
         await query("select public.studio_referral_command($1,$2::jsonb)",[op,JSON.stringify(fields)]);
@@ -148,7 +155,7 @@ export function studioStore(userId: string, client?: SupabaseClient) {
       if (error) throw error;
       return data as Identity[];
     },
-    async rpc(name: "studio_create_lead" | "studio_convert_deal" | "studio_begin_monitor" | "studio_begin_robot_link" | "studio_update_incident" | "studio_set_inquiry_archive", args: Payload): Promise<string> {
+    async rpc(name: "studio_add_opportunity" | "studio_triage_inquiry" | "studio_finish_follow_up" | "studio_convert_deal" | "studio_begin_monitor" | "studio_begin_robot_link" | "studio_update_incident" | "studio_set_inquiry_archive", args: Payload): Promise<string> {
       if (client) {
         const { data, error } = await client.rpc(name, args);
         if (error) throw error;

@@ -71,6 +71,110 @@ async function company(name) {
   return (await as("authenticated", sales, tx => tx.query("insert into companies(name) values($1) returning id", [name]))).rows[0].id;
 }
 
+test("Sales Inbox qualifies project inquiries once, with their contact, original message and owned follow-up", async () => {
+  const affiliate = await partner("Inbox QA Partner");
+  const input = inquiry({
+    business:"Inbox QA Electric", referralCode:affiliate.code,
+    service:"websites-ecommerce", budget:"$2,000 to $5,000", website:"https://inbox-qa.example.test",
+  });
+  await receive(input);
+  const application = await receive(inquiry({ intent:"partner" }));
+  const archived = await receive(inquiry());
+  await as("authenticated", sales, tx => tx.query("select studio_set_inquiry_archive($1,true)", [archived.id]));
+  const inbox = actor => as("authenticated", actor, async tx =>
+    (await tx.query("select studio_sales_inbox() as inbox")).rows[0].inbox);
+  const before = await inbox(sales);
+  const received = before.pending.find(row => row.id === input.reference);
+  assert.equal(received.partner_name, "Inbox QA Partner");
+  assert.equal(received.source_route, "/demos/restaurant");
+  assert.equal(received.service, input.service);
+  assert.equal(received.budget, input.budget);
+  assert.ok(!before.pending.some(row => [application.id, archived.id].includes(row.id)));
+  assert.equal((await inbox(engineer)).pending_count, 0);
+
+  const triage = (actor, reference, owner = sales) => as("authenticated", actor, async tx =>
+    (await tx.query("select studio_triage_inquiry($1,null,$2,$3,$4,$5) as company", [
+      reference,input.business,owner,"2026-12-14","Reply and arrange discovery",
+    ])).rows[0].company);
+  await assert.rejects(triage(engineer, input.reference), errorCode("42501"));
+  await assert.rejects(triage(sales, input.reference, engineer), errorCode("22023"));
+  await assert.rejects(triage(sales, archived.id), errorCode("22023"));
+  await assert.rejects(triage(sales, application.id), errorCode("22023"));
+  const [first, replay] = await Promise.all([triage(sales,input.reference),triage(sales,input.reference)]);
+  assert.equal(first, replay);
+  const after = await inbox(sales);
+  assert.equal(after.pending_count, before.pending_count - 1);
+  const assigned = after.recent.find(row => row.id === input.reference);
+  assert.equal(assigned.partner_id, affiliate.id);
+  assert.equal(assigned.referral_id, null);
+  const {rows:[record]} = await db.query(`
+    select c.name,
+      (select count(*)::int from contacts where company_id = c.id and email = $2) as contacts,
+      (select array_agg(body) from activities where company_id = c.id) as notes,
+      (select array_agg(owner_id) from tasks where company_id = c.id) as owners,
+      (select count(*)::int from deals where company_id = c.id) as deals
+    from companies c where c.id = $1
+  `, [first,input.email]);
+  assert.deepEqual(record, {
+    name:input.business, contacts:1, notes:[`Website inquiry\n\n${input.description}`], owners:[sales], deals:0,
+  });
+
+  const returning = await receive(inquiry({ email:input.email, business:input.business, description:"Returning customer requesting a new project." }));
+  await command(sales, "inquiry-link", { id:returning.id, company_id:first });
+  const match = await triage(sales,returning.id);
+  assert.equal(match, first);
+  assert.equal((await db.query("select count(*)::int as count from contacts where company_id = $1", [first])).rows[0].count, 1);
+});
+
+test("Repeat opportunities preserve a win and complete-and-schedule keeps one replacement task", async () => {
+  const existing = await company("Repeat Opportunity QA");
+  const add = (actor, title, request) => as("authenticated", actor, async tx =>
+    (await tx.query("select studio_add_opportunity($1,$2,$3,$4,$5,$6,$7) as id", [
+      existing,title,sales,"Call to review quote","2026-12-14",420000,request,
+    ])).rows[0].id);
+  const original = await add(sales,"Original project",randomUUID());
+  const client = await as("authenticated", sales, async tx => {
+    await tx.query("update deals set stage = 'won' where id = $1", [original]);
+    return (await tx.query("select studio_convert_deal($1) as id", [original])).rows[0].id;
+  });
+  const request = randomUUID();
+  await assert.rejects(add(engineer,"New project",request), errorCode("42501"));
+  const repeat = await add(sales,"New project",request);
+  assert.equal(await add(sales,"New project",request), repeat);
+  const {rows:deals} = await db.query("select id,lead_id,client_id,stage from deals where company_id = $1", [existing]);
+  assert.equal(deals.length, 2);
+  assert.equal(deals.find(row => row.id === original).client_id, client);
+  assert.equal(deals.find(row => row.id === original).stage, "won");
+  assert.ok(deals.find(row => row.id === original).lead_id);
+  assert.equal(deals.find(row => row.id === repeat).lead_id, null);
+
+  const task = await as("authenticated", sales, async tx => (await tx.query(`
+    insert into tasks(company_id,deal_id,title,due_on,owner_id) values($1,$2,'Call to review quote','2026-12-14',$3) returning id
+  `, [existing,repeat,sales])).rows[0].id);
+  const finish = (actor, title, date, owner) => as("authenticated", actor, tx =>
+    tx.query("select studio_finish_follow_up($1,$2,$3,$4)", [task,title,date,owner]));
+  await assert.rejects(finish(stranger,"Send revised quote","2026-12-15",sales), errorCode("42501"));
+  await assert.rejects(finish(sales,"Send revised quote",null,sales), errorCode("22023"));
+  assert.equal((await db.query("select completed from tasks where id=$1", [task])).rows[0].completed, false);
+  await finish(sales,"Send revised quote","2026-12-15",sales);
+  await finish(sales,"Send revised quote","2026-12-15",sales);
+  const {rows:tasks} = await db.query("select title,completed from tasks where deal_id=$1 order by created_at", [repeat]);
+  assert.deepEqual(tasks, [{ title:"Call to review quote", completed:true }, { title:"Send revised quote", completed:false }]);
+  assert.equal((await db.query("select next_action from deals where id=$1", [repeat])).rows[0].next_action, "Send revised quote");
+});
+
+test("Pricing provenance is saved independently of the referral and cannot override demo or partner routes", async () => {
+  const affiliate = await partner("Pricing Source QA Partner");
+  const input = inquiry({ industry:undefined, sourceRoute:"/pricing", referralCode:affiliate.code });
+  const priced = await receive(input);
+  assert.equal(priced.source_route, "/pricing");
+  assert.equal(priced.partner_id, affiliate.id);
+  assert.equal((await receive({ ...input, sourceRoute:"/contact" })).source_route, "/pricing");
+  assert.equal((await receive(inquiry({ sourceRoute:"/pricing" }))).source_route, "/demos/restaurant");
+  assert.equal((await receive(inquiry({ industry:undefined, intent:"partner", sourceRoute:"/pricing" }))).source_route, "/partners");
+  assert.equal((await receive(inquiry({ industry:undefined, sourceRoute:"/unexpected" }))).source_route, "/contact");
+});
+
 async function deal(companyId) {
   return (await as("authenticated", sales, tx => tx.query(
     "select studio_create_lead($1,'Fictional software project',null,'Discovery call',null,1250000) as id", [companyId],

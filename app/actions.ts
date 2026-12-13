@@ -14,7 +14,7 @@ import { cents, coordinates, dbMessage, id, optionalDate, optionalId, required, 
 
 import { referralOperation } from "../lib/referrals";
 
-const routes = ["referrals","overview","companies","leads","deals","tasks","clients","projects","sites","settings"];
+const routes = ["inbox","referrals","overview","companies","leads","deals","tasks","clients","projects","sites","settings"];
 function safePath(value: FormDataEntryValue | null) {
   if (typeof value !== "string" || !/^\/[a-z]+(?:\/[0-9a-f-]{36})?$/.test(value)) return "/overview";
   return routes.includes(value.split("/")[1]) ? value : "/overview";
@@ -79,7 +79,7 @@ export async function mutate(form: FormData) {
   const returnTo = safePath(form.get("return_to"));
   const command = form.get("command");
   const values = Object.fromEntries(form);
-  const salesCommands = ["referral","company","prospect-review","contact","lead","qualification","deal","convert","client"];
+  const salesCommands = ["referral","inquiry-triage","company","prospect-review","contact","lead","qualification","deal","convert","client"];
   if (!canWrite(member) || (typeof command === "string" && salesCommands.includes(command) && !canSell(member))) {
     redirect(notify(returnTo,"error","Your role cannot make this change."));
   }
@@ -105,7 +105,7 @@ export async function mutate(form: FormData) {
         if (op==="inquiry-archive" || op==="inquiry-restore") {
           const archive = op==="inquiry-archive";
           await store.rpc("studio_set_inquiry_archive",{p_id:payload.id,p_archive:archive});
-          saved = archive ? "Inquiry archived. You can restore it from Archived inquiries." : "Inquiry restored to Website inquiries.";
+          saved = archive ? "Inquiry archived. You can restore it from Archived inquiries in Referral Partners." : "Inquiry restored.";
           break;
         }
         if ((op==="approve" || op==="paid") && member.role!=="admin") {
@@ -113,6 +113,18 @@ export async function mutate(form: FormData) {
         }
         await store.referralCommand(op,payload);
         saved = "Referral workspace updated.";
+        break;
+      }
+      case "inquiry-triage": {
+        const entry = z.object({
+          id, company_id:optionalId, company_name:text(), owner_id:id, due_on:z.iso.date(), next_action:required(),
+        }).refine(row => row.company_id || row.company_name, "Choose an existing company or enter a name for a new company.").parse(values);
+        const company = await store.rpc("studio_triage_inquiry",{
+          p_inquiry:entry.id, p_company:entry.company_id, p_company_name:entry.company_name,
+          p_owner:entry.owner_id, p_due:entry.due_on, p_next:entry.next_action,
+        });
+        destination = `/companies/${company}`;
+        saved = "Inquiry saved to the company timeline and follow-up assigned.";
         break;
       }
       case "prospect-review": {
@@ -131,10 +143,13 @@ export async function mutate(form: FormData) {
         break;
       }
       case "lead": {
-        const entry = z.object({ company_id: id, title: required(), owner_id: optionalId, next_action: required(300), follow_up_on: optionalDate, value_cents: cents }).parse(values);
-        const deal = await store.rpc("studio_create_lead",{ p_company:entry.company_id, p_title:entry.title, p_owner:entry.owner_id, p_next:entry.next_action, p_due:entry.follow_up_on, p_value:entry.value_cents });
+        const entry = z.object({ company_id: id, title: required(), owner_id: optionalId, next_action: required(300), follow_up_on: optionalDate, value_cents: cents, request_id:id }).parse(values);
+        const deal = await store.rpc("studio_add_opportunity",{
+          p_company:entry.company_id, p_title:entry.title, p_owner:entry.owner_id, p_next:entry.next_action,
+          p_due:entry.follow_up_on, p_value:entry.value_cents, p_request:entry.request_id,
+        });
         destination = `/deals/${deal}`;
-        saved = "Lead and opportunity created.";
+        saved = "Opportunity created.";
         break;
       }
       case "qualification": {
@@ -175,6 +190,17 @@ export async function mutate(form: FormData) {
           title:required(), description:text(3000), due_on:z.iso.date(), owner_id:optionalId }).parse(values);
         await store.save("tasks",entry,record ?? undefined);
         saved = "Task saved.";
+        break;
+      }
+      case "task-finish": {
+        const task = id.parse(values.id);
+        const next = "title" in values
+          ? z.object({ title:required(), owner_id:id, due_on:z.iso.date() }).parse(values)
+          : null;
+        await store.rpc("studio_finish_follow_up",{
+          p_id:task, p_title:next?.title ?? null, p_due:next?.due_on ?? null, p_owner:next?.owner_id ?? null,
+        });
+        saved = next ? "Follow-up completed and next action scheduled." : "Follow-up completed.";
         break;
       }
       case "task-toggle":

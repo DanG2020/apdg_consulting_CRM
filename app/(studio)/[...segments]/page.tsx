@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { requireSession } from "../../../lib/access";
 import { canSell, canWrite } from "../../../lib/model";
 import { Referrals } from "../../../components/referrals";
+import { Inbox } from "../../../components/inbox";
 import { Overview } from "../../../components/overview";
 import { Companies, CompanyRecord, Deals, DealRecord, Leads } from "../../../components/sales";
 import { ClientRecord, Clients, ProjectRecord, Projects, Settings, Tasks } from "../../../components/delivery";
@@ -37,6 +38,9 @@ export default async function StudioRoute({ params,searchParams }: { params:Prom
     }
   } else {
     switch (area) {
+      case "inbox":
+        if (canSell(member)) content = <Inbox data={data} member={member} inbox={await store.salesInbox()} />;
+        break;
       case "referrals": {
         if (!canSell(member)) break;
         const referrals = await store.referrals();
@@ -47,7 +51,11 @@ export default async function StudioRoute({ params,searchParams }: { params:Prom
             </Panel></>;
         break;
       }
-      case "overview": content = <Overview data={data} firstName={member.display_name.split(" ")[0]} writable={canWrite(member)} health={await store.health()} />; break;
+      case "overview": {
+        const [health,inbox] = await Promise.all([store.health(), canSell(member) ? store.salesInbox() : null]);
+        content = <Overview data={data} member={member} writable={canWrite(member)} health={health} inbox={inbox} />;
+        break;
+      }
       case "companies": content = <Companies data={data} member={member} search={search} />; break;
       case "leads": content = <Leads data={data} member={member} search={search} />; break;
       case "deals": content = <Deals data={data} search={search} />; break;

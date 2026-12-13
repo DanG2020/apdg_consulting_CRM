@@ -7,6 +7,8 @@ const config = {
   agentRules: false,
   experimental: { agentUpgrade: false },
   serverExternalPackages: ["@electric-sql/pglite"],
+  // Embedded databases belong to local workspaces and are never deployment dependencies.
+  outputFileTracingExcludes: { "/*": [".studio/**/*"] },
   async headers() {
     return [{
       source: "/:path*",

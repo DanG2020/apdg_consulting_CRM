@@ -1,30 +1,85 @@
 import Link from "next/link";
-import { Bell, CalendarDays, CircleDollarSign, ClipboardCheck, FolderKanban, Globe2, Plus, Target } from "lucide-react";
-import { dateLabel, money, ownerName, projectStages, stages, today, type Snapshot } from "../lib/model";
+import { Bell, CalendarDays, CircleDollarSign, ClipboardCheck, FolderKanban, Globe2, Plus } from "lucide-react";
+import { canSell, dateLabel, money, ownerName, projectStages, stages, today, type Member, type Snapshot } from "../lib/model";
 import type { HealthData } from "../lib/monitoring";
-import { Badge, Empty, PageTitle, Panel, TextLink } from "./ui";
+import type { SalesInbox } from "../lib/referrals";
+import { Badge, Disclosure, Empty, Field, Form, PageTitle, Panel, TextLink, owners } from "./ui";
 
-export function Overview({ data, firstName, writable, health }: { data: Snapshot; firstName: string; writable: boolean; health: HealthData }) {
+export function Overview({ data, member, writable, health, inbox }: { data: Snapshot; member: Member; writable: boolean; health: HealthData; inbox: SalesInbox | null }) {
   const day = today();
-  const now = new Date();
-  const quietCutoff = new Date(now.setDate(now.getDate() - 14)).toISOString();
+  const renewalWindow = new Date(day + "T00:00:00Z");
+  renewalWindow.setUTCDate(renewalWindow.getUTCDate() + 30);
+  const renewalCutoff = renewalWindow.toISOString().slice(0,10);
   const upcoming = data.tasks.filter(task => !task.completed);
   const due = upcoming.filter(task => task.due_on <= day);
   const open = data.deals.filter(item => !["won","lost"].includes(item.stage));
-  const attention = open.filter(item => (item.follow_up_on && item.follow_up_on <= day)
-    || (data.activities.find(activity => activity.deal_id === item.id)?.occurred_at ?? item.created_at) < quietCutoff);
+  const dealFollowUps = open.flatMap(deal => deal.follow_up_on && deal.follow_up_on <= day &&
+    !due.some(task => task.deal_id === deal.id && task.due_on === deal.follow_up_on && task.title === deal.next_action)
+    ? [{ id:deal.id, date:deal.follow_up_on, task:null, deal }] : []);
+  const queue = [
+    ...due.map(task => ({ id:task.id, date:task.due_on, task, deal:null })),
+    ...dealFollowUps,
+  ].sort((a,b) => a.date.localeCompare(b.date));
+  const renewals = data.clients.flatMap(client => client.renewal_on && client.renewal_on <= renewalCutoff
+    ? [{ client, date:client.renewal_on }] : []).sort((a,b) => a.date.localeCompare(b.date));
+  const staff = data.members.filter(item => item.role !== "viewer");
+  const assignees = owners(staff).slice(1);
+  const unassignedInquiries = inbox?.pending_count ?? 0;
   const live = data.projects.filter(project => !["launched","support"].includes(project.stage));
   const cards = [
     { label:"Open pipeline (CAD)", value:money(open.reduce((total,row) => total + row.value_cents,0)), note:`${open.length} active opportunities`, Icon:CircleDollarSign, href:"/deals" },
-    { label:"Follow-ups due", value:String(due.length), note:`${upcoming.length} open tasks`, Icon:CalendarDays, href:"/tasks" },
+    { label:"Follow-ups due", value:String(queue.length), note:`${upcoming.length} open tasks`, Icon:CalendarDays, href:"/tasks" },
     { label:"Active projects", value:String(live.length), note:`${data.clients.length} client ${data.clients.length === 1 ? "account" : "accounts"}`, Icon:FolderKanban, href:"/projects" },
     { label:"Registered sites", value:String(data.sites.length), note:"Website inventory", Icon:Globe2, href:"/sites" },
   ];
   return <>
-    <PageTitle title={`Welcome, ${firstName}`} copy="Here’s what needs attention across sales and delivery.">
+    <PageTitle title={`Welcome, ${member.display_name.split(" ")[0]}`} copy="Here’s what needs attention across sales and delivery.">
       {writable && <Link href="/tasks?new=1" className="button subtle"><Plus size={16} aria-hidden="true" />New task</Link>}
-      <Link href="/leads" className="button primary"><Target size={16} aria-hidden="true" />Review leads</Link>
+      {canSell(member) && <Link href="/inbox" className="button primary">Open Inbox</Link>}
     </PageTitle>
+    <div className="today-queue">
+      <Panel title="Today" desc={dateLabel(day)} action={<TextLink href="/tasks">All follow-ups</TextLink>}>
+        {unassignedInquiries > 0 && <div className="line-item">
+          <div className="row-icon"><Bell size={16} aria-hidden="true" /></div>
+          <div className="line-copy"><strong>{unassignedInquiries} website {unassignedInquiries === 1 ? "inquiry" : "inquiries"}</strong><small>Waiting for a follow-up assignment</small></div>
+          <TextLink href="/inbox">Review Inbox</TextLink>
+        </div>}
+        {queue.slice(0,6).map(({id,date,task,deal}) => {
+          const companyId = task?.company_id ?? deal?.company_id;
+          const company = data.companies.find(item => item.id === companyId);
+          const owner = task?.owner_id ?? deal?.owner_id;
+          return <div className="today-task" key={id}>
+            <div className="line-item">
+              <div className="row-icon"><ClipboardCheck size={16} aria-hidden="true" /></div>
+              <div className="line-copy">
+                <strong>{task?.title ?? deal?.next_action}</strong>
+                <small>{[company?.name,ownerName(data.members,owner)].filter(Boolean).join(" · ")}</small>
+              </div>
+              <Badge tone={date < day ? "rose" : "amber"}>{date < day ? "Overdue · " + dateLabel(date) : "Due today"}</Badge>
+              {deal && <TextLink href={`/deals/${deal.id}`}>Open opportunity</TextLink>}
+              {task && writable && <Form command="task-finish" path="/overview" values={{ id }} label="Complete" accessibleLabel={`Complete ${task.title}`} compact />}
+            </div>
+            {task && writable && <Disclosure title="Complete and schedule next">
+              <Form command="task-finish" path="/overview" values={{ id }} label="Complete and schedule">
+                <Field name="title" label="Next action" required />
+                <Field name="due_on" label="Due date" type="date" value={day} required />
+                <Field name="owner_id" label="Assigned owner" value={staff.some(item => item.user_id === owner) ? owner : member.user_id} options={assignees} required />
+              </Form>
+            </Disclosure>}
+          </div>;
+        })}
+        {queue.length > 6 && <div className="queue-footer">
+          <span>{queue.length - 6} more due</span><Link href="/tasks">Follow-ups</Link><Link href="/deals?attention=1">Opportunities</Link>
+        </div>}
+        {renewals.slice(0,3).map(({client,date}) => <div className="line-item" key={client.id}>
+          <div className="row-icon"><CalendarDays size={16} aria-hidden="true" /></div>
+          <div className="line-copy"><strong>{data.companies.find(item => item.id === client.company_id)?.name ?? "Client"}</strong><small>Support renewal · {dateLabel(date)}</small></div>
+          <TextLink href={`/clients/${client.id}`}>Open client</TextLink>
+        </div>)}
+        {renewals.length > 3 && <TextLink href="/clients">View all clients</TextLink>}
+        {!unassignedInquiries && !queue.length && !renewals.length && <Empty>No follow-ups or upcoming renewals need your attention.</Empty>}
+      </Panel>
+    </div>
     {!data.companies.length && <div className="workspace-onboarding"><div><h2>Start with your first prospect</h2>
       <p>Import research from a spreadsheet or add a company by hand. Set a next action so the opportunity appears in your sales queue.</p></div>
       <TextLink href="/leads">Open Sales</TextLink></div>}
@@ -32,19 +87,12 @@ export function Overview({ data, firstName, writable, health }: { data: Snapshot
       <div><span>{label}</span><Icon size={19} aria-hidden="true" /></div><strong>{value}</strong><small>{note}</small>
     </Link>)}</div>
     <div className="dashboard-grid">
-      <Panel title="Priority queue" action={<TextLink href="/tasks">View tasks</TextLink>}>
-        {upcoming.length ? upcoming.slice(0,5).map(task => <div className="line-item" key={task.id}>
-          <div className="row-icon"><ClipboardCheck size={16} aria-hidden="true" /></div>
-          <div className="line-copy"><Link href="/tasks"><strong>{task.title}</strong></Link><small>{data.companies.find(company => company.id === task.company_id)?.name} · {ownerName(data.members,task.owner_id)}</small></div>
-          <Badge tone={task.due_on < day ? "rose" : task.due_on === day ? "amber" : "blue"}>{task.due_on < day ? "Overdue" : task.due_on === day ? "Today" : dateLabel(task.due_on)}</Badge>
-        </div>) : <Empty>No open tasks. Add a follow-up when a prospect needs a reply.</Empty>}
-        {attention.length > 0 && <div className="queue-footer"><Bell size={16} aria-hidden="true" /><span>{attention.length} {attention.length === 1 ? "opportunity needs" : "opportunities need"} attention.</span><Link href="/deals?attention=1">Review</Link></div>}
-      </Panel>
       <Panel title="Sales pipeline" action={<TextLink href="/deals">Open deals</TextLink>}>
         <div className="pipeline-summary">{Object.entries(stages).filter(([key]) => !["won","lost"].includes(key)).map(([key,label]) => {
           const count = open.filter(item => item.stage === key).length;
           return <Link href={`/deals?stage=${key}`} key={key}><span>{label}</span><span className="bar"><i style={{ width: count ? `${Math.max(10,count / Math.max(1,open.length) * 100)}%` : "0%" }} /></span><strong>{count}</strong></Link>;
         })}</div>
+        {open.length > 0 && <TextLink href="/deals?attention=1">Review deals needing attention</TextLink>}
       </Panel>
       <Panel title="Recent activity" action={<TextLink href="/companies">Companies</TextLink>}>
         {data.activities.length ? data.activities.slice(0,5).map(activity => <div className="line-item" key={activity.id}>

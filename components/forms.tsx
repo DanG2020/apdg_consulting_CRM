@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { dateLabel, projectStages, stages, type Company, type Contact, type Client, type Deal, type Lead, type Project, type Site, type Snapshot } from "../lib/model";
 import { Disclosure, Field, Form, options, owners } from "./ui";
 
@@ -45,8 +46,8 @@ export function ContactForm({ path, company, contact }: { path: string; company:
   </Form>;
 }
 export function LeadForm({ path, data, company }: { path: string; data: Snapshot; company?: Company }) {
-  return <Form command="lead" path={path} label="Create opportunity" values={company ? {company_id:company.id} : undefined}>
-    {!company && <Field name="company_id" label="Company" required options={[["","Choose a company"],...data.companies.filter(row => !data.leads.some(lead => lead.company_id === row.id)).map(row => [row.id,row.name] as [string,string])]} />}
+  return <Form command="lead" path={path} label="Create opportunity" values={{ request_id:randomUUID(), ...(company ? {company_id:company.id} : {}) }}>
+    {!company && <Field name="company_id" label="Company" required options={[["","Choose a company"],...data.companies.map(row => [row.id,row.name] as [string,string])]} />}
     <Field name="title" label="Opportunity name" required value={company ? company.name + " opportunity" : ""} />
     <Field name="value_cents" label="Estimated value (CAD)" type="number" step=".01" />
     <Field name="owner_id" label="Assigned owner" options={owners(data.members)} />

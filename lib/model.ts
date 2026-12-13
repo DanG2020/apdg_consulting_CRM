@@ -90,7 +90,16 @@ export function filterLeads(data: Snapshot, filter: Criteria) {
   const matches = (actual: string, expected?: string) => !expected || actual.toLowerCase().includes(expected.trim().toLowerCase());
   const currentDay = today();
   const leads = new Map(data.leads.map(lead=>[lead.company_id,lead]));
-  const deals = new Map(data.deals.filter(deal=>deal.lead_id).map(deal=>[deal.lead_id,deal]));
+  const latestDeals = new Map<string,Deal>();
+  const openDeals = new Map<string,Deal>();
+  for (const deal of data.deals) {
+    if (!latestDeals.has(deal.company_id)) latestDeals.set(deal.company_id,deal);
+    if (deal.stage === "won" || deal.stage === "lost") continue;
+    const current = openDeals.get(deal.company_id);
+    if (!current || (deal.follow_up_on && (!current.follow_up_on || deal.follow_up_on < current.follow_up_on))) {
+      openDeals.set(deal.company_id,deal);
+    }
+  }
   const nextTasks = new Map<string,Task>();
   for (const task of data.tasks) {
     const current = nextTasks.get(task.company_id);
@@ -98,7 +107,7 @@ export function filterLeads(data: Snapshot, filter: Criteria) {
   }
   return data.companies.flatMap(company => {
     const lead = leads.get(company.id);
-    const deal = lead ? deals.get(lead.id) : undefined;
+    const deal = openDeals.get(company.id) ?? latestDeals.get(company.id);
     if (!company.prospect_research?.file_name && !deal) return [];
     const task = nextTasks.get(company.id);
     const dealDate = deal && !["won","lost"].includes(deal.stage) ? deal.follow_up_on : null;

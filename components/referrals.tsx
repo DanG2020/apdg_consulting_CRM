@@ -148,7 +148,8 @@ export function Referrals({ data, referrals: snapshot, member }: { data:Snapshot
         }) : <Empty>No referral partners yet.</Empty>}
       </Panel>
 
-      <Panel id="referral-inbox" title="Website inquiries" desc="Confirm the business and choose a CRM company before registering an introduction.">
+      <Panel id="referral-inbox" title="Website inquiries" desc="Review partner applications, register introductions, and restore archived inquiries."
+        action={<Link className="text-link" href="/inbox">Open Sales Inbox</Link>}>
         {inquiries.length ? inquiries.map(inquiry=>{
           const partner=partners.find(item=>item.id===inquiry.partner_id);
           const canRegister=inquiry.attribution==="validated" && partner?.status==="active" && companyOptions.length>0;

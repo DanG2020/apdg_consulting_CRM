@@ -88,7 +88,7 @@ export function CompanyRecord({ data, company, member }: { data:Snapshot; compan
       <Panel title="Opportunities">
         {deals.map(deal => <div className="line-item" key={deal.id}><Link href={`/deals/${deal.id}`}>{deal.title}</Link><StageBadge stage={deal.stage} /></div>)}
         {!deals.length && <Empty>No opportunities yet.</Empty>}
-        {canSell(member) && !data.leads.some(lead => lead.company_id === company.id) && <Disclosure title="Add an opportunity" add><LeadForm path={path} data={data} company={company} /></Disclosure>}
+        {canSell(member) && <Disclosure title="Add an opportunity" add><LeadForm path={path} data={data} company={company} /></Disclosure>}
       </Panel>
       <Panel title="Contacts" desc="Record source and eligibility before reaching out.">
         {contacts.map(contact => <div className="contact-record" key={contact.id}><strong>{contact.name}</strong><small>{[contact.role,contact.email,contact.phone].filter(Boolean).join(" · ")}</small>
