@@ -111,7 +111,7 @@ export async function mutate(form: FormData) {
   const returnTo = safePath(form.get("return_to"));
   const command = form.get("command");
   const values = Object.fromEntries(form);
-  const salesCommands = ["referral","inquiry-triage","company","prospect-review","contact","lead","qualification","deal","convert","client","handoff-create","handoff-link","handoff-update"];
+  const salesCommands = ["referral","inquiry-triage","company","prospect-review","prospect-call","prospect-outreach","contact","lead","qualification","deal","convert","client","handoff-create","handoff-link","handoff-update"];
   if (!canWrite(member) || (typeof command === "string" && salesCommands.includes(command) && !canSell(member))) {
     redirect(notify(returnTo,"error","Your role cannot make this change."));
   }
@@ -240,6 +240,32 @@ export async function mutate(form: FormData) {
           p_launched_on:entry.launched_on, p_renewal_not_required:entry.renewal_mode === "none", p_renewal_on:entry.renewal_on,
         });
         saved = "Delivery checklist updated.";
+        break;
+      }
+      case "prospect-call": {
+        const entry = z.object({
+          company_id:id, request_id:id, outcome:z.enum(["connected","voicemail","no-answer","not-interested","wrong-number"]),
+          note:text(5000), due_on:optionalDate, next_action:text(160),
+        }).refine(input => input.due_on ? input.due_on >= today() : !input.next_action, {
+          message:"Enter a follow-up date of today or later, or leave both follow-up fields blank.",
+        }).parse(values);
+        await store.rpc("studio_log_prospect_call",{
+          p_company:entry.company_id, p_request:entry.request_id, p_outcome:entry.outcome,
+          p_note:entry.note, p_due:entry.due_on, p_next:entry.next_action,
+        });
+        saved = entry.due_on ? "Call logged and follow-up scheduled for you." : "Call logged.";
+        break;
+      }
+      case "prospect-outreach": {
+        const entry = z.object({
+          company_id:id, outreach:z.enum(["archive","restore","do-not-contact"]), phone:text(80), note:text(2000),
+        }).parse(values);
+        await store.rpc("studio_set_prospect_outreach",{
+          p_company:entry.company_id, p_action:entry.outreach, p_phone:entry.phone, p_note:entry.note,
+        });
+        saved = entry.outreach === "archive" ? "Prospect archived."
+          : entry.outreach === "restore" ? "Prospect restored. Any Do not contact restriction still applies."
+          : "Do not contact recorded. This company is off the active outreach list.";
         break;
       }
       case "activity": {

@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { CalendarDays, Download, ListChecks, Plus, Search as SearchIcon, ShieldCheck, Target } from "lucide-react";
-import { canSell, canWrite, criteriaKeys, dateLabel, filterLeads, isPrimeResearch, money, ownerName, scoreLead, stages, today, type Company, type Criteria, type Deal, type DealHandoff, type Member, type Snapshot } from "../lib/model";
+import { canSell, canWrite, criteriaKeys, dateLabel, filterLeads, isActiveFollowUp, isPrimeResearch, money, outreachStatuses, ownerName, scoreLead, stages, today, type Company, type Criteria, type Deal, type DealHandoff, type Member, type Snapshot } from "../lib/model";
 import { CsvUpload } from "./csv-upload";
 import { ActivityForm, CompanyForm, ContactForm, DealForm, LeadForm, ProspectReviewForm, QualificationForm, TaskForm, verificationLabels } from "./forms";
 import { HandoffChecklist, StartHandoff } from "./handoff";
@@ -68,12 +69,40 @@ export function CompanyRecord({ data, company, member }: { data:Snapshot; compan
   const path = `/companies/${company.id}`;
   const contacts = data.contacts.filter(contact => contact.company_id === company.id);
   const deals = data.deals.filter(deal => deal.company_id === company.id);
-  const isProspect = Boolean(company.prospect_research?.file_name);
+  const status = outreachStatuses(data).get(company.id);
+  const isProspect = Boolean(company.prospect_research?.file_name || status);
+  const pendingCallback = data.tasks.find(task => task.company_id === company.id && task.call_activity_id && !task.completed);
+  const phone = company.prospect_research?.public_phone || contacts.find(contact => contact.phone)?.phone;
   const canReview = canSell(member);
   return <><PageTitle title={company.name} copy={[company.industry,company.city,company.province].filter(Boolean).join(" · ")} back={isProspect ? ["/leads","Prospects"] : ["/companies","Companies"]}>
     <Badge tone={company.verification === "verified" ? "green" : "neutral"}>{verificationLabels[company.verification]}</Badge>
-    {isProspect && canReview && <a className="button primary" href="#prospect-review"><ShieldCheck size={17} aria-hidden="true" />Review Prospect</a>}
+    {status && <Badge tone={status === "archived" ? "neutral" : "rose"}>{status === "archived" ? "Archived" : "Do not contact"}</Badge>}
+    {company.prospect_research?.file_name && canReview && <a className="button primary" href="#prospect-review"><ShieldCheck size={17} aria-hidden="true" />Review Prospect</a>}
   </PageTitle>
+    {canReview && <Panel title="Outreach" desc={status ? "This company is off the active prospect and sales follow-up lists." : undefined}>
+      {!status && <Disclosure title="Log call" id="log-call">
+        {pendingCallback && <p className="muted">Saving this call closes the previous callback due {dateLabel(pendingCallback.due_on)}.</p>}
+        <Form command="prospect-call" path={path} values={{ company_id:company.id, request_id:randomUUID() }} label="Save call">
+          <Field name="outcome" label="Call outcome" options={options({
+            "":"Choose outcome", connected:"Spoke with someone", voicemail:"Left voicemail", "no-answer":"No answer",
+            "not-interested":"Not interested", "wrong-number":"Wrong number",
+          })} required />
+          <Field name="due_on" label="Follow-up date" type="date" hint="Optional. Studio assigns the follow-up to you." />
+          <Field name="next_action" label="Follow-up action" hint="Leave blank to use Call back." />
+          <Field name="note" label="Call notes" long />
+        </Form>
+      </Disclosure>}
+      {status !== "do-not-contact" && <Disclosure title="Do not contact">
+        <p className="muted">Record an opt-out and remove the company from active outreach, including any pending sales follow-ups.</p>
+        <Form command="prospect-outreach" path={path} values={{ company_id:company.id, outreach:"do-not-contact" }} label="Confirm do not contact">
+          <Field name="phone" label="Phone number the opt-out applies to" value={phone} type="tel" />
+          <Field name="note" label="Opt-out note" long />
+        </Form>
+      </Disclosure>}
+      {(company.prospect_archived_at || !status) && <Form command="prospect-outreach" path={path}
+        values={{ company_id:company.id, outreach:company.prospect_archived_at ? "restore" : "archive" }}
+        label={company.prospect_archived_at ? "Restore prospect" : "Archive prospect"} compact />}
+    </Panel>}
     <div className="split">
       <Panel title="Company profile"><dl className="facts"><dt>Website</dt><dd>{company.website ? <External url={company.website}>{company.website}</External> : "Not recorded"}</dd>
         <dt>Owner</dt><dd>{ownerName(data.members,company.owner_id)}</dd><dt>Lead source</dt><dd>{company.source || "Not recorded"}</dd>
@@ -101,8 +130,8 @@ export function CompanyRecord({ data, company, member }: { data:Snapshot; compan
         {canSell(member) && <Disclosure title="Add contact" add><ContactForm path={path} company={company} /></Disclosure>}
       </Panel>
       <Panel title="Follow-ups">
-        {data.tasks.filter(task=>task.company_id===company.id && !task.completed).map(task=><div className="line-item" key={task.id}><Link href="/tasks">{task.title}</Link><small>{dateLabel(task.due_on)}</small></div>)}
-        {canWrite(member) && <Disclosure title="Schedule a follow-up" add><TaskForm path={path} data={data} companyId={company.id} /></Disclosure>}
+        {data.tasks.filter(task=>task.company_id===company.id && isActiveFollowUp(task, status)).map(task=><div className="line-item" key={task.id}><Link href="/tasks">{task.title}</Link><small>{dateLabel(task.due_on)}</small></div>)}
+        {canWrite(member) && !status && <Disclosure title="Schedule a follow-up" add><TaskForm path={path} data={data} companyId={company.id} /></Disclosure>}
       </Panel>
       <Panel title="Activity history">
         {canWrite(member) && <Disclosure title="Record activity" add><ActivityForm path={path} data={data} companyId={company.id} /></Disclosure>}
@@ -132,7 +161,8 @@ export function Leads({ data, member, search }: { data:Snapshot; member:Member; 
   const profile = data.profiles.find(item => item.id === param(search,"profile"));
   const filter = profile?.criteria ?? Object.fromEntries(criteriaKeys.map(key => [key,param(search,key)]));
   const all = filterLeads(data,{});
-  const rows = filterLeads(data,filter);
+  const inactive = param(search,"status") === "inactive";
+  const rows = filterLeads(data,filter,inactive);
   const metrics = [
     {label:"Total prospects",value:all.length,Icon:Target,href:"/leads"},
     {label:"Needs verification",value:all.filter(({company})=>company.verification!=="verified").length,Icon:ShieldCheck,href:canSell(member) ? "/verification" : "/leads?review=1"},
@@ -144,12 +174,17 @@ export function Leads({ data, member, search }: { data:Snapshot; member:Member; 
     <div className="metric-grid prospect-metrics">{metrics.map(({label,value,Icon,href})=><Link className="metric" href={href} key={label}>
       <div><span>{label}</span><Icon size={18} aria-hidden="true" /></div><strong>{value}</strong>
     </Link>)}</div>
-    <Panel title="Prospect search" desc={`${rows.length} of ${all.length} prospects`}>
+    <nav className="view-toggle" aria-label="Prospect status">
+      <Link href="/leads" aria-current={!inactive ? "page" : undefined}>Active prospects</Link>
+      <Link href="/leads?status=inactive" aria-current={inactive ? "page" : undefined}>Archived &amp; do not contact</Link>
+    </nav>
+    <Panel title="Prospect search" desc={inactive ? `${rows.length} inactive prospects` : `${rows.length} of ${all.length} prospects`}>
       <form action="/leads" className="toolbar">
+        {inactive && <input type="hidden" name="status" value="inactive" />}
         {(["review","fit","due"] as const).map(key=>filter[key] ? <input key={key} type="hidden" name={key} value={filter[key]}/> : null)}
         <Field name="q" label="Company or tag" value={filter.q} />
         <Field name="location" label="City or region" value={filter.location} />
-        <button className="button subtle">Search</button><Link className="button subtle" href="/leads">Clear</Link>
+        <button className="button subtle">Search</button><Link className="button subtle" href={inactive ? "/leads?status=inactive" : "/leads"}>Clear</Link>
         <details className="filter-detail"><summary>More filters</summary><div className="form-grid"><LeadFields data={data} filter={filter} /></div><button className="button primary small">Apply filters</button></details>
       </form>
       {(filter.review || filter.fit || filter.due) && <p className="muted">Showing {filter.review ? "prospects needing verification" : filter.fit ? "Prime research candidates" : "prospects with follow-ups due"}.</p>}
@@ -159,14 +194,14 @@ export function Leads({ data, member, search }: { data:Snapshot; member:Member; 
         {canWrite(member) && <Form command="profile" path="/leads" values={filter} label="Save current filters"><Field name="name" label="Profile name" required /></Form>}</div>
       </Disclosure>
       {rows.length ? <div className="table-scroll prospect-results" role="region" aria-label="Prospect results" tabIndex={0}><table><thead><tr><th>Company</th><th>Next action</th><th>Verification</th><th>Research priority</th><th>Opportunity</th></tr></thead>
-        <tbody>{rows.map(({lead,company,deal,nextAction,followUp}) => <tr key={company.id}>
+        <tbody>{rows.map(({lead,company,deal,nextAction,followUp,status}) => <tr key={company.id}>
           <td><Link href={`/companies/${company.id}`}>{company.name}</Link><small>{company.city || company.industry}</small></td>
-          <td>{nextAction}{followUp && <small>{dateLabel(followUp)}</small>}</td>
+          <td>{status ? <Badge tone={status === "archived" ? "neutral" : "rose"}>{status === "archived" ? "Archived" : "Do not contact"}</Badge> : <>{nextAction}{followUp && <small>{dateLabel(followUp)}</small>}</>}</td>
           <td><Badge tone={company.verification==="verified" ? "green" : "neutral"}>{company.verification==="verified" ? "Verified" : company.verification==="partial" ? "Partially verified" : "Needs verification"}</Badge></td>
           <td>{company.prospect_priority || company.prospect_research?.original_fit || lead?.priority || "—"}</td>
           <td>{deal ? <Link href={`/deals/${deal.id}`}><StageBadge stage={deal.stage} /></Link> : "—"}</td>
         </tr>)}</tbody></table></div>
-          : <Empty>{all.length ? "No prospects match these filters." : "Import a research file or create an opportunity from a company record."}</Empty>}
+          : <Empty>{inactive ? "No inactive prospects match these filters." : all.length ? "No prospects match these filters." : "Import a research file or create an opportunity from a company record."}</Empty>}
     </Panel>
   </>;
 }
@@ -178,11 +213,12 @@ export function Deals({ data, search }: { data:Snapshot; search:Search }) {
   const owner = param(search,"owner") ?? "";
   const sort = param(search,"sort") ?? "recent";
   const attention = param(search,"attention") === "1";
+  const statuses = outreachStatuses(data);
   const cutoff = new Date(new Date().getTime() - 14 * 86400000).toISOString();
   const day = today();
   const rows = data.deals.filter(row => (!stage || row.stage === stage) && (!owner || row.owner_id === owner)
       && `${row.title} ${data.companies.find(company => company.id === row.company_id)?.name ?? ""}`.toLowerCase().includes(q)
-      && (!attention || (!["won","lost"].includes(row.stage) && ((row.follow_up_on && row.follow_up_on <= day)
+      && (!attention || (!statuses.has(row.company_id) && !["won","lost"].includes(row.stage) && ((row.follow_up_on && row.follow_up_on <= day)
         || (data.activities.find(activity => activity.deal_id === row.id)?.occurred_at ?? row.created_at) < cutoff))))
     .sort((a,b) => sort === "value" ? b.value_cents-a.value_cents : sort === "due" ? (a.follow_up_on ?? "9999").localeCompare(b.follow_up_on ?? "9999") : b.created_at.localeCompare(a.created_at));
   const href = (mode:string) => "/deals?" + new URLSearchParams({view:mode,q,stage,owner,sort,...(attention ? {attention:"1"} : {})});
@@ -214,12 +250,13 @@ export function DealRecord({ data, member, deal, handoffs }: { data:Snapshot; me
   const path = `/deals/${deal.id}`;
   const company = data.companies.find(row => row.id === deal.company_id)!;
   const lead = data.leads.find(row => row.id === deal.lead_id);
+  const status = outreachStatuses(data).get(company.id);
   const history = data.audit.filter(row => row.entity === "deals" && row.entity_id === deal.id);
   const score = lead ? scoreLead(lead,company) : null;
   const handoff = handoffs?.find(item => item.deal_id === deal.id);
   const project = data.projects.find(item => item.id === handoff?.project_id);
   const client = data.clients.find(item => item.id === handoff?.client_id);
-  return <><PageTitle title={deal.title} copy={company.name} back={["/deals","Deals"]}><StageBadge stage={deal.stage} /></PageTitle>
+  return <><PageTitle title={deal.title} copy={company.name} back={["/deals","Deals"]}><StageBadge stage={deal.stage} />{status && <Badge tone={status === "archived" ? "neutral" : "rose"}>{status === "archived" ? "Archived prospect" : "Do not contact"}</Badge>}</PageTitle>
     <div className="split">
       <Panel title="Opportunity" action={<TextLink href={`/companies/${company.id}`}>Company profile</TextLink>}>
         <dl className="facts"><dt>Next action</dt><dd>{deal.next_action}</dd><dt>Follow-up</dt><dd>{dateLabel(deal.follow_up_on)}</dd>
@@ -240,7 +277,7 @@ export function DealRecord({ data, member, deal, handoffs }: { data:Snapshot; me
       </Panel>}
       <Panel title="Activity and follow-up">
         {canWrite(member) && <><Disclosure title="Record activity" add><ActivityForm path={path} data={data} companyId={company.id} dealId={deal.id} /></Disclosure>
-          <Disclosure title="Schedule follow-up" add><TaskForm path={path} data={data} companyId={company.id} dealId={deal.id} /></Disclosure></>}
+          {!status && <Disclosure title="Schedule follow-up" add><TaskForm path={path} data={data} companyId={company.id} dealId={deal.id} /></Disclosure>}</>}
         {data.tasks.filter(item => item.deal_id === deal.id).map(task => <div className="line-item" key={task.id}><Link href="/tasks">{task.title}</Link><Badge>{task.completed ? "Complete" : dateLabel(task.due_on)}</Badge></div>)}
         <Activities data={data} companyId={company.id} />
       </Panel>

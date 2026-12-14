@@ -22,6 +22,7 @@ export type Company = Row & Owned & {
   name: string; industry: string; category: string; city: string; region: string; province: string;
   website: string; company_size: string; source: string; source_urls: string[];
   researched_on: string | null; verified_at: string | null; verification: "unverified" | "partial" | "verified";
+  prospect_archived_at?: string | null; do_not_contact_at?: string | null;
   prospect_research?:ProspectResearch; prospect_priority?:""|"high"|"normal"|"low";
   notes: string; ai_findings: string; tags: string[]; ecommerce: string; latitude: number | null; longitude: number | null; coordinate_source: string;
 };
@@ -38,11 +39,12 @@ export type Deal = Row & Owned & {
 };
 export type Task = Row & Owned & {
   company_id: string; deal_id: string | null; project_id: string | null;
-  title: string; description: string; due_on: string; completed: boolean;
+  title: string; description: string; due_on: string; completed: boolean; call_activity_id?: string | null;
 };
 export type Activity = Row & {
   company_id: string; contact_id: string | null; deal_id: string | null; project_id: string | null;
   kind: "call" | "meeting" | "email" | "note"; body: string; occurred_at: string; created_by: string;
+  outreach_request_id?: string | null;
 };
 export type Client = Row & Owned & {
   company_id: string; primary_contact_id: string | null; contract_url: string; support_plan_id: string | null;
@@ -90,10 +92,29 @@ export function scoreLead(lead: Lead, company: Company) {
 }
 
 export const isPrimeResearch = (company:Company) => company.prospect_research?.original_fit?.trim().toLowerCase()==="prime";
-export function filterLeads(data: Snapshot, filter: Criteria) {
+export type OutreachStatus = "archived" | "do-not-contact";
+export function outreachStatuses(data: Snapshot) {
+  const statuses = new Map<string, OutreachStatus>();
+  for (const company of data.companies) {
+    if (company.do_not_contact_at) statuses.set(company.id, "do-not-contact");
+    else if (company.prospect_archived_at) statuses.set(company.id, "archived");
+  }
+  for (const lead of data.leads) {
+    if (lead.contactability === "do_not_contact") statuses.set(lead.company_id, "do-not-contact");
+  }
+  return statuses;
+}
+
+export function isActiveFollowUp(task: Task, status: OutreachStatus | undefined) {
+  return !task.completed && (Boolean(task.project_id) || !status);
+}
+
+export function filterLeads(data: Snapshot, filter: Criteria, showInactive = false) {
   const matches = (actual: string, expected?: string) => !expected || actual.toLowerCase().includes(expected.trim().toLowerCase());
   const currentDay = today();
   const leads = new Map(data.leads.map(lead=>[lead.company_id,lead]));
+  const statuses = outreachStatuses(data);
+  const called = new Set(data.activities.filter(activity => activity.outreach_request_id).map(activity => activity.company_id));
   const latestDeals = new Map<string,Deal>();
   const openDeals = new Map<string,Deal>();
   for (const deal of data.deals) {
@@ -106,13 +127,15 @@ export function filterLeads(data: Snapshot, filter: Criteria) {
   }
   const nextTasks = new Map<string,Task>();
   for (const task of data.tasks) {
+    if (task.project_id || !isActiveFollowUp(task, statuses.get(task.company_id))) continue;
     const current = nextTasks.get(task.company_id);
-    if (!task.completed && (!current || current.due_on>task.due_on)) nextTasks.set(task.company_id,task);
+    if (!current || current.due_on>task.due_on) nextTasks.set(task.company_id,task);
   }
   return data.companies.flatMap(company => {
     const lead = leads.get(company.id);
     const deal = openDeals.get(company.id) ?? latestDeals.get(company.id);
-    if (!company.prospect_research?.file_name && !deal) return [];
+    const status = statuses.get(company.id);
+    if (showInactive ? !status : (status || (!company.prospect_research?.file_name && !deal && !called.has(company.id)))) return [];
     const task = nextTasks.get(company.id);
     const dealDate = deal && !["won","lost"].includes(deal.stage) ? deal.follow_up_on : null;
     const taskFirst = task && (!dealDate || task.due_on<=dealDate);
@@ -140,7 +163,7 @@ export function filterLeads(data: Snapshot, filter: Criteria) {
         if (distance > radius) return [];
       }
     }
-    return [{company,lead,deal,nextAction,followUp,followUpDue}];
+    return [{company,lead,deal,nextAction,followUp,followUpDue,status}];
   });
 }
 

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { changePassword } from "../app/actions";
-import { canSell, canWrite, dateLabel, money, ownerName, projectStages, roles, today, type Client, type DealHandoff, type Member, type Project, type Snapshot } from "../lib/model";
+import { canSell, canWrite, dateLabel, isActiveFollowUp, money, outreachStatuses, ownerName, projectStages, roles, today, type Client, type DealHandoff, type Member, type Project, type Snapshot } from "../lib/model";
 import { ActivityForm, ClientForm, MilestoneEditor, ProjectForm, SiteForm, TaskForm } from "./forms";
 import { Activities } from "./sales";
 import { HandoffChecklist } from "./handoff";
@@ -9,7 +9,8 @@ import { Badge, Disclosure, Empty, External, Form, PageTitle, Panel, param, Text
 
 export function Tasks({ data, member, search }: { data:Snapshot; member:Member; search:Search }) {
   const view = param(search,"view") === "complete" ? "complete" : "open";
-  const tasks = data.tasks.filter(item => item.completed === (view === "complete"));
+  const statuses = outreachStatuses(data);
+  const tasks = data.tasks.filter(item => view === "complete" ? item.completed : isActiveFollowUp(item, statuses.get(item.company_id)));
   return <><PageTitle title="Tasks" copy="Keep commitments, follow-ups and project work visible.">
     {canWrite(member) && <Link href="/tasks?new=1" className="button primary"><Plus size={16} aria-hidden="true" />New task</Link>}</PageTitle>
     {canWrite(member) && <Disclosure title="Create task" add open={param(search,"new") === "1" || undefined}><TaskForm path="/tasks" data={data} /></Disclosure>}

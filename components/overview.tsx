@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Bell, CalendarDays, CircleDollarSign, ClipboardCheck, FolderKanban, Globe2, Plus } from "lucide-react";
-import { canSell, dateLabel, money, ownerName, projectStages, stages, today, type DealHandoff, type Member, type Snapshot } from "../lib/model";
+import { canSell, dateLabel, isActiveFollowUp, money, outreachStatuses, ownerName, projectStages, stages, today, type DealHandoff, type Member, type Snapshot } from "../lib/model";
 import type { HealthData } from "../lib/monitoring";
 import type { SalesInbox } from "../lib/referrals";
 import { Badge, Disclosure, Empty, Field, Form, PageTitle, Panel, TextLink, owners } from "./ui";
@@ -10,10 +10,11 @@ export function Overview({ data, member, writable, health, inbox, handoffs }: { 
   const renewalWindow = new Date(day + "T00:00:00Z");
   renewalWindow.setUTCDate(renewalWindow.getUTCDate() + 30);
   const renewalCutoff = renewalWindow.toISOString().slice(0,10);
-  const upcoming = data.tasks.filter(task => !task.completed);
+  const statuses = outreachStatuses(data);
+  const upcoming = data.tasks.filter(task => isActiveFollowUp(task, statuses.get(task.company_id)));
   const due = upcoming.filter(task => task.due_on <= day);
   const open = data.deals.filter(item => !["won","lost"].includes(item.stage));
-  const dealFollowUps = open.flatMap(deal => deal.follow_up_on && deal.follow_up_on <= day &&
+  const dealFollowUps = open.flatMap(deal => !statuses.has(deal.company_id) && deal.follow_up_on && deal.follow_up_on <= day &&
     !due.some(task => task.deal_id === deal.id && task.due_on === deal.follow_up_on && task.title === deal.next_action)
     ? [{ id:deal.id, date:deal.follow_up_on, task:null, deal }] : []);
   const queue = [
@@ -72,6 +73,7 @@ export function Overview({ data, member, writable, health, inbox, handoffs }: { 
               </div>
               <Badge tone={date < day ? "rose" : "amber"}>{date < day ? "Overdue · " + dateLabel(date) : "Due today"}</Badge>
               {deal && <TextLink href={`/deals/${deal.id}`}>Open opportunity</TextLink>}
+              {task && company && <TextLink href={`/companies/${company.id}`}>Company record</TextLink>}
               {task && writable && <Form command="task-finish" path="/overview" values={{ id }} label="Complete" accessibleLabel={`Complete ${task.title}`} compact />}
             </div>
             {task && writable && <Disclosure title="Complete and schedule next">

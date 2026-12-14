@@ -153,13 +153,15 @@ export function studioStore(userId: string, client?: SupabaseClient) {
       if (!client) {
         const rows = await query(`
           update public.companies set verification=$1,source_urls=$2,verified_at=$3
-          where id=$4 and verification=$5 and source_urls=$6 returning id
+          where id=$4 and verification=$5 and source_urls=$6
+            and prospect_archived_at is null and do_not_contact_at is null returning id
         `, [fields.verification,fields.source_urls,fields.verified_at,company.id,company.verification,company.source_urls]);
         return rows.length === 1;
       }
       const currentSources = "{" + company.source_urls.map(url => '"' + url.replace(/[\\"]/g,"\\$&") + '"').join(",") + "}";
       const {data,error} = await client.from("companies").update(fields).eq("id",company.id)
-        .eq("verification",company.verification).eq("source_urls",currentSources).select("id").maybeSingle();
+        .eq("verification",company.verification).eq("source_urls",currentSources)
+        .is("prospect_archived_at",null).is("do_not_contact_at",null).select("id").maybeSingle();
       if (error) throw error;
       return Boolean(data);
     },
@@ -182,7 +184,7 @@ export function studioStore(userId: string, client?: SupabaseClient) {
       if (error) throw error;
       return data as Identity[];
     },
-    async rpc(name: "studio_add_opportunity" | "studio_triage_inquiry" | "studio_finish_follow_up" | "studio_convert_deal" | "studio_start_handoff" | "studio_update_handoff" | "studio_begin_monitor" | "studio_begin_robot_link" | "studio_update_incident" | "studio_set_inquiry_archive", args: Payload): Promise<string> {
+    async rpc(name: "studio_set_prospect_outreach" | "studio_log_prospect_call" | "studio_add_opportunity" | "studio_triage_inquiry" | "studio_finish_follow_up" | "studio_convert_deal" | "studio_start_handoff" | "studio_update_handoff" | "studio_begin_monitor" | "studio_begin_robot_link" | "studio_update_incident" | "studio_set_inquiry_archive", args: Payload): Promise<string> {
       if (client) {
         const { data, error } = await client.rpc(name, args);
         if (error) throw error;

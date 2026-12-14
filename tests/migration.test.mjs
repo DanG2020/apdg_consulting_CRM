@@ -258,3 +258,62 @@ test("removing membership immediately blocks a signed-in caller",async () => {
   const result = await as("authenticated",viewer,tx => tx.query("select * from companies"));
   assert.equal(result.rows.length,0);
 });
+
+test("prospect calls and callbacks save together, retry safely, and replace only the previous call callback", async () => {
+  const {rows:[company]} = await db.query("insert into companies(name) values('APDG QA - Call and callback') returning id");
+  const {rows:[{due}]} = await db.query("select ((now() at time zone 'America/Toronto')::date + 1)::text as due");
+  const request = "a1111111-1111-4111-8111-111111111111";
+  const nextRequest = "a2222222-2222-4222-8222-222222222222";
+  const logCall = (actor, token, date, next) => as("authenticated",actor,async tx =>
+    (await tx.query("select studio_log_prospect_call($1,$2,'voicemail','QA only',$3,$4) as id",[company.id,token,date,next])).rows[0].id);
+  await assert.rejects(logCall(engineer,request,due,"Return the call"),code("42501"));
+  await assert.rejects(logCall(sales,request,null,"Date required"),code("22023"));
+  assert.equal((await db.query("select count(*)::int as n from activities where company_id=$1",[company.id])).rows[0].n,0);
+
+  const call = await logCall(sales,request,due,"Return the call");
+  assert.equal(await logCall(sales,request,due,"Return the call"),call);
+  await db.query("insert into tasks(company_id,title,due_on) values($1,'QA separate work',$2)",[company.id,due]);
+  const {rows:[callback]} = await db.query(
+    "select title, owner_id, due_on::text, completed from tasks where call_activity_id=$1",[call],
+  );
+  assert.deepEqual(callback,{title:"Return the call",owner_id:sales,due_on:due,completed:false});
+  const secondCall = await logCall(sales,nextRequest,due,"");
+  assert.notEqual(secondCall,call);
+  assert.equal(await logCall(sales,request,due,"Return the call"),call);
+  const {rows:tasks} = await db.query("select title,completed from tasks where company_id=$1 order by title",[company.id]);
+  assert.deepEqual(tasks,[
+    {title:"Call back",completed:false},{title:"QA separate work",completed:false},{title:"Return the call",completed:true},
+  ]);
+  const {rows:calls} = await db.query("select kind,body,created_by from activities where company_id=$1",[company.id]);
+  assert.equal(calls.length,2);
+  assert.deepEqual(calls[0],{kind:"call",body:"Left voicemail\nQA only",created_by:sales});
+});
+
+test("prospect archiving is reversible and cannot clear a recorded opt-out or legacy block", async () => {
+  const {rows:[company]} = await db.query("insert into companies(name) values('APDG QA - Outreach exclusions') returning id");
+  const status = (actor, action) => as("authenticated",actor,tx =>
+    tx.query("select studio_set_prospect_outreach($1,$2,'416-555-0101','QA opt-out')",[company.id,action]));
+  const logCall = token => as("authenticated",sales,tx =>
+    tx.query("select studio_log_prospect_call($1,$2,'no-answer','',null,null)",[company.id,token]));
+  const first = "b1111111-1111-4111-8111-111111111111";
+  const second = "b2222222-2222-4222-8222-222222222222";
+  await assert.rejects(status(viewer,"archive"),code("42501"));
+  await assert.rejects(status(sales,"clear-opt-out"),code("22023"));
+  await status(sales,"archive");
+  await assert.rejects(logCall(first),code("PT409"));
+  await status(sales,"restore");
+  await logCall(first);
+  await db.query("insert into leads(company_id,contactability) values ($1,'do_not_contact')",[company.id]);
+  await assert.rejects(logCall(second),code("PT409"));
+  await status(sales,"archive");
+  await status(sales,"do-not-contact");
+  await status(sales,"do-not-contact");
+  await status(sales,"restore");
+  await db.query("update leads set contactability='reviewed' where company_id=$1",[company.id]);
+  await assert.rejects(logCall(second),code("PT409"));
+  const {rows:[companyStatus]} = await db.query("select prospect_archived_at,do_not_contact_at from companies where id=$1",[company.id]);
+  assert.equal(companyStatus.prospect_archived_at,null);
+  assert.ok(companyStatus.do_not_contact_at);
+  const {rows:notes} = await db.query("select body from activities where company_id=$1 and kind='note'",[company.id]);
+  assert.deepEqual(notes,[{body:"Do not contact recorded\nPhone: 416-555-0101\nQA opt-out"}]);
+});

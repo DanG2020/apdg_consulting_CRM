@@ -19,6 +19,7 @@ export function dbMessage(error: unknown) {
   const code = typeof error === "object" && error && "code" in error ? error.code : null;
   if (code === "23505") return "A matching record already exists. Review the current record first.";
   if (code === "23503" || code === "23514" || code === "22023") return "Check related records, dates and required details, then try again.";
+  if (code === "PT409") return "This prospect is archived or marked Do not contact. Refresh the company record.";
   if (code === "42501") return "Your role cannot make this change.";
   if (code === "40001") return "Someone else updated this record. Review the current details before saving again.";
   return "Studio could not save this change. Please try again.";
