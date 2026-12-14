@@ -144,6 +144,19 @@ export function filterLeads(data: Snapshot, filter: Criteria) {
   });
 }
 
+export function verificationQueue(data: Snapshot) {
+  function priority(company: Company) {
+    if (company.prospect_priority === "high") return 0;
+    if (company.prospect_priority === "low" || company.prospect_research?.original_fit?.trim().toLowerCase() === "exclude") return 4;
+    if (isPrimeResearch(company)) return 1;
+    return company.verification === "partial" ? 2 : 3;
+  }
+  return filterLeads(data,{ review:"1" }).sort((a,b) =>
+    priority(a.company) - priority(b.company)
+    || a.company.name.localeCompare(b.company.name,"en-CA")
+    || a.company.id.localeCompare(b.company.id));
+}
+
 const cad = new Intl.NumberFormat("en-CA", { style: "currency", currency: "CAD", maximumFractionDigits: 2 });
 export const money = (cents: number) => cad.format(cents / 100);
 export const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());

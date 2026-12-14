@@ -135,7 +135,7 @@ export function Leads({ data, member, search }: { data:Snapshot; member:Member; 
   const rows = filterLeads(data,filter);
   const metrics = [
     {label:"Total prospects",value:all.length,Icon:Target,href:"/leads"},
-    {label:"Needs verification",value:all.filter(({company})=>company.verification!=="verified").length,Icon:ShieldCheck,href:"/leads?review=1"},
+    {label:"Needs verification",value:all.filter(({company})=>company.verification!=="verified").length,Icon:ShieldCheck,href:canSell(member) ? "/verification" : "/leads?review=1"},
     {label:"Prime research candidates",value:all.filter(({company})=>isPrimeResearch(company)).length,Icon:ListChecks,href:"/leads?fit=prime"},
     {label:"Follow-ups due",value:all.filter(row=>row.followUpDue).length,Icon:CalendarDays,href:"/leads?due=1"},
   ];

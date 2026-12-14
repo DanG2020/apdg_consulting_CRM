@@ -82,6 +82,13 @@ svg { flex-shrink: 0; }
 .metric small { font-size: .8rem; color: var(--muted); }
 .dashboard-grid, .split { display: grid; gap: 1rem; align-items: start; grid-template-columns: minmax(0,1.22fr) minmax(0,1fr); }
 .workflow-stack { display: grid; gap: 1rem; min-width: 0; }
+.verification-current { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+.verification-current > div { min-width: 0; overflow-wrap: anywhere; }
+.verification-current h2 { font-size: clamp(1.35rem, 2.7vw, 1.9rem); padding-block: .15rem; }
+.verification-current h2 + p, .verification-current > div:first-child .title-actions { margin-top: .45rem; }
+.verification-evidence { overflow-wrap: anywhere; }
+.verification-form { grid-template-columns: minmax(0, 1fr); margin-bottom: .65rem; }
+.verification-form .flash { grid-column: 1 / -1; margin: 0; }
 .today-queue { margin-bottom: 1.2rem; }
 .inbox-inquiry, .today-task { min-width: 0; overflow-wrap: anywhere; }
 .inbox-inquiry h3 { font-size: 1rem; }

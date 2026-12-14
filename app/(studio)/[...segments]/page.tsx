@@ -3,6 +3,7 @@ import { requireSession } from "../../../lib/access";
 import { canSell, canWrite } from "../../../lib/model";
 import { Referrals } from "../../../components/referrals";
 import { Inbox } from "../../../components/inbox";
+import { VerificationQueue } from "../../../components/verification";
 import { Overview } from "../../../components/overview";
 import { Companies, CompanyRecord, Deals, DealRecord, Leads } from "../../../components/sales";
 import { ClientRecord, Clients, ProjectRecord, Projects, Settings, Tasks } from "../../../components/delivery";
@@ -44,6 +45,9 @@ export default async function StudioRoute({ params,searchParams }: { params:Prom
     switch (area) {
       case "inbox":
         if (canSell(member)) content = <Inbox data={data} member={member} inbox={await store.salesInbox()} />;
+        break;
+      case "verification":
+        if (canSell(member)) content = <VerificationQueue data={data} selected={param(search,"prospect")} />;
         break;
       case "referrals": {
         if (!canSell(member)) break;

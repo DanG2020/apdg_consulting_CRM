@@ -2,7 +2,7 @@ import { readFile, mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { DealHandoff, Member, Snapshot } from "./model";
+import type { Company, DealHandoff, Member, Snapshot } from "./model";
 import { localMode } from "./config";
 import type { HealthData, MonitorCheck, MonitorIncident } from "./monitoring";
 
@@ -145,6 +145,23 @@ export function studioStore(userId: string, client?: SupabaseClient) {
         return;
       }
       await query(`insert into public.${table} (${keys.join(",")}) values (${keys.map((_, index) => `$${index + 1}`).join(",")})`, values);
+    },
+    async saveQueuedVerification(
+      company: Pick<Company,"id" | "verification" | "source_urls">,
+      fields: Pick<Company,"verification" | "source_urls" | "verified_at">,
+    ) {
+      if (!client) {
+        const rows = await query(`
+          update public.companies set verification=$1,source_urls=$2,verified_at=$3
+          where id=$4 and verification=$5 and source_urls=$6 returning id
+        `, [fields.verification,fields.source_urls,fields.verified_at,company.id,company.verification,company.source_urls]);
+        return rows.length === 1;
+      }
+      const currentSources = "{" + company.source_urls.map(url => '"' + url.replace(/[\\"]/g,"\\$&") + '"').join(",") + "}";
+      const {data,error} = await client.from("companies").update(fields).eq("id",company.id)
+        .eq("verification",company.verification).eq("source_urls",currentSources).select("id").maybeSingle();
+      if (error) throw error;
+      return Boolean(data);
     },
     async removeProfile(id: string) {
       if (!client) { await query("delete from public.saved_profiles where id=$1", [id]); return; }

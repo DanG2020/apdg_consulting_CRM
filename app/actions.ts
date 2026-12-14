@@ -8,7 +8,7 @@ import { currentSession, demoCookie, requireSession } from "../lib/access";
 import { demoEnabled } from "../lib/config";
 import { findDemoTeammate } from "../lib/demo-teammates";
 import { supabase } from "../lib/supabase";
-import { canSell, canWrite, criteriaKeys, projectStages, stages, today } from "../lib/model";
+import { canSell, canWrite, criteriaKeys, projectStages, stages, today, verificationQueue } from "../lib/model";
 import { importPreview, maxCsvBytes, maxImportRows } from "../lib/import";
 import { cents, coordinates, dbMessage, id, optionalDate, optionalId, required, text, url } from "../lib/validation";
 
@@ -28,6 +28,38 @@ function verificationFields(verification: z.infer<typeof verificationStatus>, so
     throw new z.ZodError([{ code:"custom", path:["source_urls"], message:"Add a source URL before marking a company verified." }]);
   }
   return { verification, source_urls, verified_at: verification === "verified" ? new Date().toISOString() : null };
+}
+
+export async function saveQueuedVerification(_previous:string | null, form:FormData): Promise<string | null> {
+  const { member, store } = await requireSession();
+  if (!canSell(member)) return "Your role cannot review prospects.";
+  let nextId: string | undefined;
+  let message: string;
+  try {
+    const entry = z.object({
+      id, verification:verificationStatus, source_urls:text(6000),
+      expected_status:z.enum(["unverified","partial"]), expected_sources:z.string().max(30000),
+    }).parse(Object.fromEntries(form));
+    const fields = verificationFields(entry.verification,entry.source_urls);
+    const queue = verificationQueue(await store.snapshot());
+    const position = queue.findIndex(item => item.company.id === entry.id);
+    const company = queue[position]?.company;
+    if (!company || company.verification !== entry.expected_status
+      || company.source_urls.join("\n") !== entry.expected_sources
+      || !await store.saveQueuedVerification(company,fields)) {
+      return "This prospect changed while you were reviewing it. Refresh the queue before saving again.";
+    }
+    nextId = (queue[position + 1] ?? (position > 0 ? queue[0] : undefined))?.company.id;
+    message = entry.verification === "verified"
+      ? "Prospect verified and removed from the queue."
+      : "Review saved. The prospect is still in the queue for another pass.";
+  } catch (error) {
+    return dbMessage(error);
+  }
+  revalidatePath("/", "layout");
+  const params = new URLSearchParams({ saved:message });
+  if (nextId) params.set("prospect",nextId);
+  redirect(`/verification?${params}`);
 }
 
 export async function signIn(form: FormData) {
