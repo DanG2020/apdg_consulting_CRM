@@ -8,18 +8,18 @@ import { currentSession, demoCookie, requireSession } from "../lib/access";
 import { demoEnabled } from "../lib/config";
 import { findDemoTeammate } from "../lib/demo-teammates";
 import { supabase } from "../lib/supabase";
-import { canSell, canWrite, criteriaKeys, projectStages, stages, today, verificationQueue } from "../lib/model";
+import { canSell, canWrite, criteriaKeys, nextReadyProspect, projectStages, readyToCallQueue, stages, today, verificationQueue } from "../lib/model";
 import { importPreview, maxCsvBytes, maxImportRows } from "../lib/import";
 import { cents, coordinates, dbMessage, id, optionalDate, optionalId, required, text, url } from "../lib/validation";
 
 import { referralOperation } from "../lib/referrals";
 
-const routes = ["inbox","referrals","overview","companies","leads","deals","tasks","clients","projects","sites","settings"];
+const routes = ["inbox","referrals","overview","companies","leads","ready-to-call","deals","tasks","clients","projects","sites","settings"];
 function safePath(value: FormDataEntryValue | null) {
-  if (typeof value !== "string" || !/^\/[a-z]+(?:\/[0-9a-f-]{36})?$/.test(value)) return "/overview";
+  if (typeof value !== "string" || !/^\/[a-z-]+(?:\/[0-9a-f-]{36})?$/.test(value)) return "/overview";
   return routes.includes(value.split("/")[1]) ? value : "/overview";
 }
-const notify = (path: string, kind: "saved" | "error", message: string) => `${path}?${kind}=${encodeURIComponent(message)}`;
+const notify = (path: string, kind: "saved" | "error", message: string) => `${path}${path.includes("?") ? "&" : "?"}${kind}=${encodeURIComponent(message)}`;
 
 const verificationStatus = z.enum(["unverified","partial","verified"]);
 function verificationFields(verification: z.infer<typeof verificationStatus>, sources: string) {
@@ -117,6 +117,7 @@ export async function mutate(form: FormData) {
   }
   let saved = "Saved.";
   let destination = returnTo;
+  const fromCallQueue = returnTo === "/ready-to-call";
   try {
     switch (command) {
       case "company": {
@@ -249,8 +250,17 @@ export async function mutate(form: FormData) {
         }).refine(input => input.due_on ? input.due_on >= today() : !input.next_action, {
           message:"Enter a follow-up date of today or later, or leave both follow-up fields blank.",
         }).parse(values);
+        if (fromCallQueue) {
+          const data = await store.snapshot();
+          const queue = readyToCallQueue(data);
+          const position = queue.findIndex(({company}) => company.id === entry.company_id);
+          const replay = data.activities.some(activity => activity.outreach_request_id === entry.company_id && activity.created_by === member.user_id);
+          if (position < 0 && !replay) throw new Error("Prospect no longer ready");
+          const next = nextReadyProspect(queue,position);
+          if (next) destination = `/ready-to-call?prospect=${next}`;
+        }
         await store.rpc("studio_log_prospect_call",{
-          p_company:entry.company_id, p_request:entry.request_id, p_outcome:entry.outcome,
+          p_company:entry.company_id, p_request:fromCallQueue ? entry.company_id : entry.request_id, p_outcome:entry.outcome,
           p_note:entry.note, p_due:entry.due_on, p_next:entry.next_action,
         });
         saved = entry.due_on ? "Call logged and follow-up scheduled for you." : "Call logged.";
@@ -260,6 +270,12 @@ export async function mutate(form: FormData) {
         const entry = z.object({
           company_id:id, outreach:z.enum(["archive","restore","do-not-contact"]), phone:text(80), note:text(2000),
         }).parse(values);
+        if (fromCallQueue) {
+          const queue = readyToCallQueue(await store.snapshot());
+          const position = queue.findIndex(({company}) => company.id === entry.company_id);
+          const next = nextReadyProspect(queue,position);
+          if (next) destination = `/ready-to-call?prospect=${next}`;
+        }
         await store.rpc("studio_set_prospect_outreach",{
           p_company:entry.company_id, p_action:entry.outreach, p_phone:entry.phone, p_note:entry.note,
         });
@@ -346,7 +362,10 @@ export async function mutate(form: FormData) {
       default: throw new Error("Unknown operation");
     }
   } catch (error) {
-    redirect(notify(returnTo,"error",dbMessage(error)));
+    const message = error instanceof Error && error.message === "Prospect no longer ready"
+      ? "This prospect is no longer in Ready to Call. Review the current queue before continuing."
+      : dbMessage(error);
+    redirect(notify(returnTo,"error",message));
   }
   revalidatePath("/", "layout");
   redirect(notify(destination,"saved",saved));

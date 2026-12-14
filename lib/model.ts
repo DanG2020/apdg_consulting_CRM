@@ -167,17 +167,63 @@ export function filterLeads(data: Snapshot, filter: Criteria, showInactive = fal
   });
 }
 
-export function verificationQueue(data: Snapshot) {
+function prospectOrder(a: {company:Company}, b: {company:Company}) {
   function priority(company: Company) {
     if (company.prospect_priority === "high") return 0;
     if (company.prospect_priority === "low" || company.prospect_research?.original_fit?.trim().toLowerCase() === "exclude") return 4;
     if (isPrimeResearch(company)) return 1;
     return company.verification === "partial" ? 2 : 3;
   }
-  return filterLeads(data,{ review:"1" }).sort((a,b) =>
-    priority(a.company) - priority(b.company)
+  return priority(a.company) - priority(b.company)
     || a.company.name.localeCompare(b.company.name,"en-CA")
-    || a.company.id.localeCompare(b.company.id));
+    || a.company.id.localeCompare(b.company.id);
+}
+
+export function verificationQueue(data: Snapshot) {
+  return filterLeads(data,{ review:"1" }).sort(prospectOrder);
+}
+
+function dialablePhone(value: string | undefined) {
+  const display = value?.trim();
+  if (!display) return null;
+  const match = display.match(/^(\+?[\d .()-]+?)(?:\s*(?:x|ext\.?|#|;ext=)\s*(\d{1,8}))?$/i);
+  if (!match) return null;
+  const digits = match[1].replace(/\D/g, "");
+  const number = match[1].startsWith("+") && /^[1-9]\d{7,14}$/.test(digits) ? "+" + digits
+    : !match[1].startsWith("+") && /^\d{10}$/.test(digits) ? "+1" + digits
+    : !match[1].startsWith("+") && /^1\d{10}$/.test(digits) ? "+" + digits : null;
+  return number ? { display, href:"tel:" + number + (match[2] ? ";ext=" + match[2] : "") } : null;
+}
+
+export function readyToCallQueue(data: Snapshot) {
+  const statuses = outreachStatuses(data);
+  const covered = new Set(data.clients.map(client => client.company_id));
+  for (const deal of data.deals) {
+    if (deal.stage === "won" || (deal.stage !== "lost" && deal.follow_up_on)) covered.add(deal.company_id);
+  }
+  for (const task of data.tasks) {
+    if (!task.completed && !task.project_id) covered.add(task.company_id);
+  }
+  for (const activity of data.activities) {
+    if (activity.kind === "call" && !activity.project_id) covered.add(activity.company_id);
+  }
+  const contactPhones = new Map<string, {contact:Contact; phone:NonNullable<ReturnType<typeof dialablePhone>>}>();
+  for (const contact of data.contacts) {
+    const phone = dialablePhone(contact.phone);
+    if (phone && !contactPhones.has(contact.company_id)) contactPhones.set(contact.company_id,{ contact, phone });
+  }
+  return data.companies.flatMap(company => {
+    const excluded = company.prospect_research?.original_fit?.trim().toLowerCase() === "exclude";
+    if (company.verification !== "verified" || statuses.has(company.id) || covered.has(company.id) || excluded) return [];
+    const publicPhone = dialablePhone(company.prospect_research?.public_phone);
+    const contact = contactPhones.get(company.id);
+    if (publicPhone) return [{ company, phone:publicPhone, phoneSource:"Reported public business phone" }];
+    return contact ? [{ company, phone:contact.phone, phoneSource:`Business phone · ${contact.contact.name}` }] : [];
+  }).sort(prospectOrder);
+}
+
+export function nextReadyProspect(queue: ReturnType<typeof readyToCallQueue>, position: number) {
+  return position >= 0 && queue.length > 1 ? queue[(position + 1) % queue.length].company.id : undefined;
 }
 
 const cad = new Intl.NumberFormat("en-CA", { style: "currency", currency: "CAD", maximumFractionDigits: 2 });

@@ -1,9 +1,8 @@
-import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { CalendarDays, Download, ListChecks, Plus, Search as SearchIcon, ShieldCheck, Target } from "lucide-react";
 import { canSell, canWrite, criteriaKeys, dateLabel, filterLeads, isActiveFollowUp, isPrimeResearch, money, outreachStatuses, ownerName, scoreLead, stages, today, type Company, type Criteria, type Deal, type DealHandoff, type Member, type Snapshot } from "../lib/model";
 import { CsvUpload } from "./csv-upload";
-import { ActivityForm, CompanyForm, ContactForm, DealForm, LeadForm, ProspectReviewForm, QualificationForm, TaskForm, verificationLabels } from "./forms";
+import { ActivityForm, CompanyForm, ContactForm, DealForm, LeadForm, ProspectCallForm, ProspectOptOutForm, ProspectReviewForm, QualificationForm, TaskForm, verificationLabels } from "./forms";
 import { HandoffChecklist, StartHandoff } from "./handoff";
 import { Badge, Disclosure, Empty, External, Field, Form, options, owners, PageTitle, Panel, param, StageBadge, TextLink, type Search } from "./ui";
 
@@ -82,23 +81,9 @@ export function CompanyRecord({ data, company, member }: { data:Snapshot; compan
     {canReview && <Panel title="Outreach" desc={status ? "This company is off the active prospect and sales follow-up lists." : undefined}>
       {!status && <Disclosure title="Log call" id="log-call">
         {pendingCallback && <p className="muted">Saving this call closes the previous callback due {dateLabel(pendingCallback.due_on)}.</p>}
-        <Form command="prospect-call" path={path} values={{ company_id:company.id, request_id:randomUUID() }} label="Save call">
-          <Field name="outcome" label="Call outcome" options={options({
-            "":"Choose outcome", connected:"Spoke with someone", voicemail:"Left voicemail", "no-answer":"No answer",
-            "not-interested":"Not interested", "wrong-number":"Wrong number",
-          })} required />
-          <Field name="due_on" label="Follow-up date" type="date" hint="Optional. Studio assigns the follow-up to you." />
-          <Field name="next_action" label="Follow-up action" hint="Leave blank to use Call back." />
-          <Field name="note" label="Call notes" long />
-        </Form>
+        <ProspectCallForm path={path} companyId={company.id} />
       </Disclosure>}
-      {status !== "do-not-contact" && <Disclosure title="Do not contact">
-        <p className="muted">Record an opt-out and remove the company from active outreach, including any pending sales follow-ups.</p>
-        <Form command="prospect-outreach" path={path} values={{ company_id:company.id, outreach:"do-not-contact" }} label="Confirm do not contact">
-          <Field name="phone" label="Phone number the opt-out applies to" value={phone} type="tel" />
-          <Field name="note" label="Opt-out note" long />
-        </Form>
-      </Disclosure>}
+      {status !== "do-not-contact" && <ProspectOptOutForm path={path} companyId={company.id} phone={phone} />}
       {(company.prospect_archived_at || !status) && <Form command="prospect-outreach" path={path}
         values={{ company_id:company.id, outreach:company.prospect_archived_at ? "restore" : "archive" }}
         label={company.prospect_archived_at ? "Restore prospect" : "Archive prospect"} compact />}

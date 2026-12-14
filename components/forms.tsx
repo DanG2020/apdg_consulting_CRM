@@ -78,6 +78,29 @@ export function QualificationForm({ path, lead }: { path: string; lead: Lead }) 
     <Field name="discovery_questions" label="Discovery questions" value={lead.discovery_questions} long />
   </Form>;
 }
+export function ProspectCallForm({ path, companyId, queued = false }: { path:string; companyId:string; queued?:boolean }) {
+  return <Form command="prospect-call" path={path} values={{ company_id:companyId, request_id:queued ? companyId : randomUUID() }}
+    label={queued ? "Save call and continue" : "Save call"}>
+    <Field name="outcome" label="Call outcome" options={options({
+      "":"Choose outcome", connected:"Spoke with someone", voicemail:"Left voicemail", "no-answer":"No answer",
+      "not-interested":"Not interested", "wrong-number":"Wrong number",
+    })} required />
+    <Field name="due_on" label="Follow-up date" type="date" hint="Optional. Studio assigns the follow-up to you." />
+    <Field name="next_action" label="Follow-up action" hint="Leave blank to use Call back." />
+    <Field name="note" label="Call notes" long />
+  </Form>;
+}
+
+export function ProspectOptOutForm({ path, companyId, phone }: { path:string; companyId:string; phone?:string }) {
+  return <Disclosure title="Do not contact">
+    <p className="muted">Record an opt-out and remove the company from active outreach, including pending sales follow-ups.</p>
+    <Form command="prospect-outreach" path={path} values={{ company_id:companyId, outreach:"do-not-contact" }} label="Confirm do not contact">
+      <Field name="phone" label="Phone number the opt-out applies to" value={phone} type="tel" />
+      <Field name="note" label="Opt-out note" long />
+    </Form>
+  </Disclosure>;
+}
+
 export function ActivityForm({ path, data, companyId, dealId, projectId }: { path: string; data: Snapshot; companyId:string; dealId?:string; projectId?:string }) {
   return <Form command="activity" path={path} values={{ company_id:companyId,deal_id:dealId,project_id:projectId }} label="Record activity">
     <Field name="kind" label="Activity type" value="call" options={options({call:"Call",meeting:"Meeting",email:"Email",note:"Note"})} />
